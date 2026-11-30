@@ -11,7 +11,7 @@ All eight Markdown documents tracked at that baseline were reviewed. `requiremen
 | Document | Corrections and checks |
 | --- | --- |
 | [Repository README](../README.md) | Added guide entrypoints; corrected sign-in and registration, supported providers, skills discovery, runtime prerequisites, session/event routing, deployment references, profile behavior, and configuration guidance |
-| [Kubernetes guide](../k8s/README.md) | Corrected manifest order, ServiceAccount/RBAC, namespaces, Secret wiring, authentication placeholders, two deployment alternatives, engine selection, workspace defaults, storage, and upgrades |
+| [Kubernetes guide](../k8s/README.md) | Corrected manifest order, ServiceAccount/RBAC, namespaces, Secret wiring, authentication placeholders, two deployment alternatives, runtime image settings, workspace defaults, storage, and upgrades |
 | [Kubernetes troubleshooting](K8S_TROUBLESHOOTING.md) | Translated all Chinese prose and code comments to English; corrected reachable Kubernetes node IP, process environment overrides, readiness, endpoint, and no-op provisioning diagnostics |
 | [Integration README](../integration/README.md) | Matched the smoke script's selected tests; documented equivalent shell instructions and the limits of contract checks |
 | [Portal/runtime contract](PORTAL_RUNTIME_CONTRACT.md) | Corrected current session UI capabilities, profile/provider fields, configuration boundaries, encryption scope, and API descriptions while preserving tested contract assertions |
@@ -25,7 +25,7 @@ The review compared these documents with current routes, schemas, services, fron
 
 The [Beginner's Guide](BEGINNER_GUIDE.md) covers sign-in, navigation, simple/advanced assistant creation, all connection sections, profile copies/defaults (since `9b0509f`: Connectors, one settings row per member), chat, interactive questions/approvals, skills, inference settings, sessions, context/compaction, attachments and workspace files, lifecycle/sharing/system instructions, background tasks, event/timer delegations, browser connectors, administration, help, shortcuts, troubleshooting, and a practice workflow.
 
-The [Operations Guide](OPERATIONS_GUIDE.md) covers Windows and POSIX setup, migrations, local verification, Docker persistence, real-runtime prerequisites, Kubernetes configuration, sign-in and allowlists, engines/profiles/assets/resources, connector packages, workers/logs, backup/upgrade/recovery, API groups, and development/testing.
+The [Operations Guide](OPERATIONS_GUIDE.md) covers Windows and POSIX setup, migrations, local verification, Docker persistence, real-runtime prerequisites, Kubernetes configuration, sign-in and allowlists, runtime image/profiles/assets/resources, connector packages, workers/logs, backup/upgrade/recovery, API groups, and development/testing.
 
 Nineteen actual screenshots show the local UI as of the review; the Connectors change in `9b0509f` made several of them outdated (the Beginner's Guide captions say which). Their [provenance and recreation instructions](screenshots/README.md) identify the demonstration data and the absence of real runtime credentials. Both guides were rendered to HTML for a local browser check: all embedded images loaded, and neither guide overflowed the 1280-pixel preview viewport. All nineteen screenshots were visually inspected.
 
@@ -56,7 +56,6 @@ $env:K8S_ENABLED = 'false'
   tests/test_portal_runtime_contract_docs.py `
   tests/test_config.py `
   tests/test_schema_guard.py `
-  tests/test_enabled_runtime_types.py `
   tests/test_help_center.py `
   tests/test_auth_api.py `
   tests/test_connectors.py `
@@ -65,10 +64,10 @@ $env:K8S_ENABLED = 'false'
 .\.venv\Scripts\python.exe -m pytest -q --disable-warnings tests/test_proxy_service.py
 
 .\.venv\Scripts\python.exe -m pytest -q --disable-warnings tests/test_k8s_service.py `
-  -k 'workspace or readiness or runtime_status or opencode or disabled'
+  -k 'workspace or readiness or runtime_status or disabled'
 ```
 
-The selected Kubernetes expression runs 17 tests and deselects 41. Validation used Python 3.13.7 with the repository's pinned requirements in a local virtual environment; CI targets Python 3.11. Existing deprecation warnings were not converted into implementation changes.
+At the time of the review the selected Kubernetes expression ran 17 tests and deselected 41. Validation used Python 3.13.7 with the repository's pinned requirements in a local virtual environment; CI targets Python 3.11. Existing deprecation warnings were not converted into implementation changes.
 
 ## Limits of the evidence
 

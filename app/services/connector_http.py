@@ -69,11 +69,10 @@ def instance_auth_headers(instance: dict) -> dict:
     left out. A token without a username is Bearer everywhere. Only a row
     with no token signs in with its username and password.
 
-    Both runtimes hand the row to the jira and confluence CLIs by this same
-    rule (``_build_auth`` in the native runtime's
-    src/external_cli/profile_config.py and the OpenCode adapter's
-    tools_config_env.py), so the credential Test proves is the one the
-    assistant sends. Change the three together.
+    The runtime hands the row to the jira and confluence CLIs by this same
+    rule (``_build_auth`` in its src/external_cli/profile_config.py), so the
+    credential Test proves is the one the assistant sends. Change the two
+    together.
     """
     username = str(instance.get("username") or "").strip()
     token = str(instance.get("token") or "").strip()

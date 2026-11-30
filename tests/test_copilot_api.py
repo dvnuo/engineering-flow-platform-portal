@@ -67,7 +67,7 @@ def test_copilot_models_list():
         assert isinstance(data, (list, dict))
 
 
-def test_copilot_auth_start_accepts_runtime_type_without_separate_client(monkeypatch):
+def test_copilot_auth_start_ignores_a_runtime_type_sent_by_an_older_page(monkeypatch):
     from app.main import app
     from app.api import copilot as mod
     from app.services import copilot_auth_service as svc_module
@@ -80,8 +80,9 @@ def test_copilot_auth_start_accepts_runtime_type_without_separate_client(monkeyp
     app.dependency_overrides[mod.get_current_user] = lambda: U()
     try:
         client = TestClient(app)
-        response = client.post("/api/copilot/auth/start", json={"runtime_type": "native"})
+        response = client.post("/api/copilot/auth/start", json={"runtime_type": "anything"})
         assert response.status_code == 200
+        assert "runtime_type" not in response.json()
         assert calls[0]["json"]["client_id"] == svc_module.COPILOT_OAUTH_CLIENT_ID
     finally:
         app.dependency_overrides.clear()

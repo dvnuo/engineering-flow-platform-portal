@@ -132,10 +132,8 @@ class RuntimeCapabilityCatalogProvider:
             runtime_compatibility = (
                 item.get("runtime_compatibility")
                 or item.get("compatibility")
-                or item.get("opencode_compatibility")
                 or metadata_dict.get("runtime_compatibility")
                 or metadata_dict.get("compatibility")
-                or metadata_dict.get("opencode_compatibility")
             )
             tool_mappings = (
                 item.get("tool_mappings")

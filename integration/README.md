@@ -37,7 +37,6 @@ $tests = @(
     "tests/test_config.py"
     "tests/test_logger.py"
     "tests/test_trace_context.py"
-    "tests/test_agent_runtime_type_schema.py"
     "tests/test_agent_defaults_source_regression.py"
     "tests/test_k8s_service.py"
     "tests/test_proxy_api.py"
@@ -47,8 +46,9 @@ $tests = @(
     "tests/test_web_runtime_proxy_headers.py"
     "tests/test_web_chat_send.py"
     "tests/test_runtime_capability_contract.py"
-    "tests/test_alembic_runtime_type_server_default.py"
     "tests/test_legacy_master_db_upgrade.py"
+    "tests/test_one_runtime_migration.py"
+    "tests/test_single_runtime_surface.py"
     "tests/test_portal_runtime_contract_docs.py"
     "tests/test_t13_portal_runtime_matrix.py"
 )
@@ -59,15 +59,15 @@ Some Kubernetes provisioning tests exercise Linux shell commands. Linux/WSL is t
 
 ## What the smoke suite covers
 
-- Runtime-marker validation, legacy missing-marker compatibility, and the supported `native`/`opencode` defaults matrix.
+- Agent defaults and creation on the one runtime image with the `/workspace` mount path; a runtime choice sent in a request is ignored.
 - Trace and trusted Portal identity headers for generic, multipart, streaming, WebSocket, and chat proxy paths.
 - Rejection of browser-supplied identity/trace spoofing and sanitization of outbound headers.
 - Runtime capability compatibility metadata and the Portal/runtime documentation contract.
-- Kubernetes runtime image, workspace, skills, agent-settings, and runtime-specific provisioning behavior.
-- Alembic runtime-marker default cleanup and upgrades from legacy database schemas.
+- Kubernetes runtime image, workspace, skills, and agent-settings provisioning behavior.
+- Upgrades from legacy database schemas.
 - Configuration defaults and structured logging/trace context.
 
-The exact selected files are maintained in [scripts/smoke_portal.sh](scripts/smoke_portal.sh). Some test names retain older "single runtime" terminology; the current application supports two runtime markers, with `native` enabled by default.
+The exact selected files are maintained in [scripts/smoke_portal.sh](scripts/smoke_portal.sh). Some test names retain older terminology such as "runtime matrix"; the current application runs every assistant on one runtime and offers no runtime choice.
 
 ## Full validation and live testing
 

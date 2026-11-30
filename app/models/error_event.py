@@ -48,6 +48,8 @@ class ErrorEvent(Base):
     execution_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
     task_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
     session_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    # No longer written or read (``source`` says where an event came from).
+    # Kept for the rows that carry it.
     runtime_type: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     model: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     kind: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)

@@ -95,11 +95,11 @@ def test_render_profile_secret_data_contains_single_canonical_config_and_revisio
         assert payload["runtime_profile_id"] == rp.id
         assert payload["name"] == "rp-secret"
         assert payload["revision"] == 7
-        # Runtime-agnostic canonical payload: no per-runtime marker.
+        # The canonical payload names no runtime.
         assert "runtime_type" not in payload
 
-        # Canonical LLM stays in the portal/native form; each runtime re-projects
-        # (opencode -> provider/model aliases) at boot, not here.
+        # The LLM is stored in the Portal's own form; the runtime projects it
+        # again at boot, not here.
         assert payload["config"]["llm"]["provider"] == "github_copilot"
         assert payload["config"]["llm"]["model"] == "gpt-6-sol"
     finally:

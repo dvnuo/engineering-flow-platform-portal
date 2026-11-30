@@ -7,7 +7,7 @@ a settings connector with its own config section ``image_analysis``: a switch,
 a model and an AI Platform account, kept whatever ``llm.provider`` is, managed
 like every other connector (a member follows the Default connectors or keeps
 their own values). The names, the canonical shape, the refused-save message and
-the instruction text are shared with the native runtime; the tests below pin
+the instruction text are shared with the runtime; the tests below pin
 them.
 """
 import asyncio
@@ -73,7 +73,7 @@ from tests.test_web_connector_settings import _bind_profile, _build_env, _saved
 REQUIRED_MESSAGE = "AI Platform username, password, and usercase are required for image analysis."
 ACCOUNT = {"username": "u", "password": "pw", "usercase": "uc"}
 
-# Section 5 of the shared contract, byte for byte: the native runtime holds the
+# Section 5 of the shared contract, byte for byte: the runtime holds the
 # same string under the same name.
 CONTRACT_INSTRUCTIONS = (
     "Images are read through the inspect-image CLI on AI Platform (the Image analysis connector); the chat model "
@@ -190,7 +190,7 @@ def test_the_proxy_connector_offers_it_a_proxy_of_its_own():
 def test_the_section_is_a_portal_managed_section_with_only_the_switch_model_and_account():
     assert "image_analysis" in ALLOWED_RUNTIME_PROFILE_SECTIONS
     assert "image_analysis" in PORTAL_RUNTIME_PROFILE_SECTIONS
-    assert "image_analysis" in runtime_profile_managed_sections("native")
+    assert "image_analysis" in runtime_profile_managed_sections()
     assert PORTAL_MANAGED_FIELD_TREE["image_analysis"] == {
         "enabled": True,
         "model": True,
@@ -557,36 +557,34 @@ def test_the_instruction_text_is_the_contracts():
     assert RUNTIME_PROFILE_IMAGE_ANALYSIS_INSTRUCTIONS.isascii()
 
 
-def test_native_projection_appends_the_instructions_only_when_configured():
+def test_projection_appends_the_instructions_only_when_configured():
     canonical = build_canonical_profile_config(_copilot_profile(), settings=_ai_settings())
     assert _has_image_analysis_config(canonical)
-    native = project_canonical_for_runtime(canonical, "native")
-    assert native["instruction_texts"] == [RUNTIME_PROFILE_IMAGE_ANALYSIS_INSTRUCTIONS]
+    projected = project_canonical_for_runtime(canonical)
+    assert projected["instruction_texts"] == [RUNTIME_PROFILE_IMAGE_ANALYSIS_INSTRUCTIONS]
     # No CLI connector is set up, so only the image text is added; with one, it follows the CLI text.
-    assert RUNTIME_PROFILE_CLI_TOOL_INSTRUCTIONS not in native["instruction_texts"]
+    assert RUNTIME_PROFILE_CLI_TOOL_INSTRUCTIONS not in projected["instruction_texts"]
     with_cli = dict(_copilot_profile(), github={"enabled": True, "api_token": "ghp"})
-    both = project_canonical_for_runtime(build_canonical_profile_config(with_cli, settings=_ai_settings()), "native")
+    both = project_canonical_for_runtime(build_canonical_profile_config(with_cli, settings=_ai_settings()))
     assert both["instruction_texts"] == [RUNTIME_PROFILE_CLI_TOOL_INSTRUCTIONS, RUNTIME_PROFILE_IMAGE_ANALYSIS_INSTRUCTIONS]
     # Projecting twice does not repeat it.
-    assert project_canonical_for_runtime(native, "native")["instruction_texts"] == [RUNTIME_PROFILE_IMAGE_ANALYSIS_INSTRUCTIONS]
-    # OpenCode is out of scope: it gets its instructions from the workspace files, as before.
-    assert "instruction_texts" not in project_canonical_for_runtime(canonical, "opencode")
+    assert project_canonical_for_runtime(projected)["instruction_texts"] == [RUNTIME_PROFILE_IMAGE_ANALYSIS_INSTRUCTIONS]
 
 
-def test_native_projection_skips_the_instructions_when_inspect_image_cannot_run():
+def test_projection_skips_the_instructions_when_inspect_image_cannot_run():
     off = build_canonical_profile_config(_copilot_profile(enabled=False), settings=_ai_settings())
-    assert "instruction_texts" not in project_canonical_for_runtime(off, "native")
+    assert "instruction_texts" not in project_canonical_for_runtime(off)
 
     # On, but this deployment names no AI Platform hosts: nothing to promise.
     no_endpoints = build_canonical_profile_config(
         _copilot_profile(), settings=_ai_settings(ai_platform_chat_host="", ai_platform_ib2b_host="")
     )
     assert "image_analysis" in no_endpoints
-    assert "instruction_texts" not in project_canonical_for_runtime(no_endpoints, "native")
+    assert "instruction_texts" not in project_canonical_for_runtime(no_endpoints)
 
     # On, without the whole account (an API client can store that): the same.
     half = build_canonical_profile_config(_copilot_profile(auth={"username": "u"}), settings=_ai_settings())
-    assert "instruction_texts" not in project_canonical_for_runtime(half, "native")
+    assert "instruction_texts" not in project_canonical_for_runtime(half)
 
     # An AI Platform chat profile does not read images by itself any more: the connector decides.
     chat_only = build_canonical_profile_config(
@@ -594,7 +592,7 @@ def test_native_projection_skips_the_instructions_when_inspect_image_cannot_run(
         settings=_ai_settings(),
     )
     assert "image_analysis" not in chat_only
-    assert "instruction_texts" not in project_canonical_for_runtime(chat_only, "native")
+    assert "instruction_texts" not in project_canonical_for_runtime(chat_only)
 
 
 # --- smoke test ----------------------------------------------------------------
@@ -619,7 +617,7 @@ def _recording_service(monkeypatch, settings, *, chat_ok=True):
 def test_the_smoke_test_sends_one_image_to_chat_completions(monkeypatch):
     # A Responses path is configured for chat: inspect-image speaks chat/completions, so the test does too.
     svc, calls = _recording_service(monkeypatch, _ai_settings(ai_platform_responses_uri="/v1/responses"))
-    ok, message = asyncio.run(svc.run_test("image_analysis", _copilot_profile(), runtime_type="native"))
+    ok, message = asyncio.run(svc.run_test("image_analysis", _copilot_profile()))
     assert ok is True
     assert message == "Image analysis smoke test OK: ai_platform/gpt-5.6-sol."
     assert [call["url"] for call in calls] == ["https://ib2b.int/dsp/token", "https://chat.int/v1/api/v1/chat/completions"]
@@ -783,7 +781,7 @@ def test_the_test_route_answers_for_the_new_target(monkeypatch):
         # Switched on in the form, the stored account and the posted model reach the service.
         seen = {}
 
-        async def _fake_run_test(target, config, runtime_type=None, *, proxy_name=None):
+        async def _fake_run_test(target, config, *, proxy_name=None):
             seen.update(target=target, section=config.get("image_analysis"))
             return True, "Image analysis smoke test OK: ai_platform/gpt-5.6-luna."
 
@@ -850,7 +848,7 @@ def test_a_member_who_follows_the_defaults_tests_and_sees_the_shared_account(mon
 
         seen = {}
 
-        async def _fake_run_test(target, config, runtime_type=None, *, proxy_name=None):
+        async def _fake_run_test(target, config, *, proxy_name=None):
             seen.update(target=target, section=config.get("image_analysis"))
             return True, "ok"
 
@@ -963,13 +961,12 @@ def test_chat_vision_is_a_deployment_setting_that_is_off_by_default(monkeypatch)
     assert Settings(_env_file=None).chat_vision is False
 
 
-@pytest.mark.parametrize("runtime_type", ["native", "opencode"])
-def test_chat_vision_reaches_the_pod_env_only_when_it_is_on(monkeypatch, runtime_type):
+def test_chat_vision_reaches_the_pod_env_only_when_it_is_on(monkeypatch):
     from app.services.k8s_service import K8sService
 
     service = K8sService()
     service.enabled = False
-    agent = SimpleNamespace(id="a1", runtime_type=runtime_type, mount_path="/workspace", name="A")
+    agent = SimpleNamespace(id="a1", mount_path="/workspace", name="A")
 
     def env_map():
         return {item.name: getattr(item, "value", None) for item in service._build_agent_container_env(agent)}

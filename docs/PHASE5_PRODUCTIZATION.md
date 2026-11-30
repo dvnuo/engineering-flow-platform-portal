@@ -40,7 +40,7 @@ Accepted payload forms:
 - `external_system` - optional string (compatibility alias for `adapter_system`)
 - `action` - optional string (compatibility alias for `action_alias`)
 - `enabled` - optional boolean, default `true`
-- `permission_state`, `runtime_compatibility`, `tool_mappings`, and `metadata` - optional runtime compatibility details; older `compatibility` and `opencode_compatibility` names are accepted
+- `permission_state`, `runtime_compatibility`, `tool_mappings`, and `metadata` - optional runtime compatibility details; the older `compatibility` name is accepted for `runtime_compatibility`
 
 `catalog_source` is assigned by Portal's loader rather than trusted from a payload field. Invalid entries are skipped. Send a meaningful `capability_type` even though the parser accepts a missing type.
 
@@ -56,9 +56,9 @@ Removed legacy aliases such as `read_file`, `write_file`, `list_dir`, `shell_exe
 
 Portal sends concise Portal-owned profile context under `runtime_profile.config`: LLM provider/model/thinking/context defaults and credentials, proxy, and external integration sections for Jira, Confluence, GitHub, AWS, Jenkins, Mobile/BrowserStack, Git, and debug.
 
-Supported providers are GitHub Copilot and AI Platform. AI Platform credentials belong to the profile; its endpoints come from deployment settings. Portal normalizes `llm.provider` and `llm.model` and projects them for the selected runtime. Saving a profile updates its canonical `config.json` Secret and restarts bound running assistants; stopped assistants read it at their next start.
+Supported providers are GitHub Copilot and AI Platform. AI Platform credentials belong to the profile; its endpoints come from deployment settings. Portal normalizes `llm.provider` and `llm.model` and projects them for the runtime. Saving a profile updates its canonical `config.json` Secret and restarts bound running assistants; stopped assistants read it at their next start.
 
-Runtime internals for tools, skills, loop control, context shaping, compaction, prompt assembly, structured output, and runtime mode are owned by the selected runtime (the Python EFP runtime or the OpenCode runtime) and are not Portal-managed profile settings. See the [current profile contract](PORTAL_RUNTIME_CONTRACT.md#10-runtime-profileconfig-contract) for projection and credential handling.
+Runtime internals for tools, skills, loop control, context shaping, compaction, prompt assembly, structured output, and runtime mode are owned by the Python EFP runtime and are not Portal-managed profile settings. See the [current profile contract](PORTAL_RUNTIME_CONTRACT.md#10-runtime-profileconfig-contract) for projection and credential handling.
 
 ## 4) Portal container env contract
 
@@ -75,8 +75,7 @@ Portal container should be configured with:
 Portal injects plain env:
 
 - `PORTAL_INTERNAL_BASE_URL` (only when configured; omitted if empty)
-- `EFP_RUNTIME_SESSION_ROOT` for native agents, pointing under the workspace mount (`<workspace>/.efp/runtime`) so session state survives pod restarts
-- OpenCode-specific data/adapter state directories and timeouts for OpenCode agents
+- `EFP_RUNTIME_SESSION_ROOT`, always set and pointing under the workspace mount (`<workspace>/.efp/runtime`) so session state survives pod restarts
 
 Agent runtimes also receive an optional `EFP_CONFIG_KEY` reference from `efp-agents-secret`. The broad `GIT_TOKEN` used by clone initContainers is not injected into runtime main containers. Provisioning details live in `app/services/k8s_service.py` and the [Operations Guide](OPERATIONS_GUIDE.md).
 

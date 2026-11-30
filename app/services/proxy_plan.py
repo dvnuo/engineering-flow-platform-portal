@@ -17,8 +17,8 @@ needs the same answer in two places: the connection Test buttons, which
 probe along the path the runtime's CLI takes, and the Secret projection,
 which mirrors the default entry as the flat ``url``/``username``/``password``
 keys so a runtime image built before named proxies keeps its proxy. This
-module is the Portal's copy of the runtimes' ``proxy_plan`` resolution (the
-native runtime's ``src/utils/proxy_plan.py``); keep the rules in step.
+module is the Portal's copy of the runtime's ``proxy_plan`` resolution
+(``src/utils/proxy_plan.py`` there); keep the rules in step.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from urllib.parse import quote, urlparse
 
 from app.schemas.runtime_profile import PROXY_LEGACY_ENTRY_NAME, sanitize_runtime_profile_proxy
 
-# The native runtime's default NO_PROXY (src/utils/proxy.py DEFAULT_NO_PROXY),
+# The runtime's default NO_PROXY (src/utils/proxy.py DEFAULT_NO_PROXY),
 # applied when a proxy names none: in-cluster names, loopback and the
 # metadata endpoint never go through the proxy.
 DEFAULT_NO_PROXY = "localhost,127.0.0.1,169.254.169.254,.svc.cluster.local"

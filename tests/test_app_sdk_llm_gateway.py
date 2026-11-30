@@ -1,9 +1,8 @@
 """The LLM gateway of the app SDK (app/services/app_sdk/llm_gateway.py).
 
 Every exchange here runs against ``httpx.MockTransport``. The request shapes
-asserted are the ones the two runtimes send and the answers are the shapes
-they parse (the native runtime's ``efp_runtime/llm`` and the OpenCode
-adapter's loopback proxies); none of it has met a real provider.
+asserted are the ones the runtime sends and the answers are the shapes it
+parses (its ``efp_runtime/llm``); none of it has met a real provider.
 """
 from __future__ import annotations
 

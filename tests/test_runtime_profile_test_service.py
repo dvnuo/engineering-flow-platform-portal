@@ -257,11 +257,11 @@ def _record_calls(svc, monkeypatch):
     return calls
 
 
-def test_ai_platform_smoke_uses_responses_endpoint_for_native(monkeypatch):
+def test_ai_platform_smoke_uses_responses_endpoint_when_one_is_configured(monkeypatch):
     svc = RuntimeProfileTestService(_responses_settings())
     calls = _record_calls(svc, monkeypatch)
 
-    ok, msg = asyncio.run(svc._test_llm(_ai_cfg(), runtime_type="native"))
+    ok, msg = asyncio.run(svc._test_llm(_ai_cfg()))
 
     assert ok is True, msg
     assert calls[1]["url"] == "https://chat.int/v1/uc/responses"
@@ -272,35 +272,14 @@ def test_ai_platform_smoke_uses_responses_endpoint_for_native(monkeypatch):
     assert calls[1]["payload"] == {"model": "gpt-5.4", "input": "ping"}
 
 
-def test_ai_platform_smoke_defaults_to_native_routing(monkeypatch):
-    svc = RuntimeProfileTestService(_responses_settings())
+def test_ai_platform_smoke_stays_on_chat_without_responses_path(monkeypatch):
+    svc = RuntimeProfileTestService(_ai_settings())
     calls = _record_calls(svc, monkeypatch)
 
     ok, _msg = asyncio.run(svc._test_llm(_ai_cfg()))
-
-    assert ok is True
-    assert calls[1]["url"] == "https://chat.int/v1/uc/responses"
-
-
-def test_ai_platform_smoke_keeps_chat_endpoint_for_opencode(monkeypatch):
-    svc = RuntimeProfileTestService(_responses_settings())
-    calls = _record_calls(svc, monkeypatch)
-
-    ok, _msg = asyncio.run(svc._test_llm(_ai_cfg(), runtime_type="opencode"))
 
     assert ok is True
     assert calls[1]["url"] == "https://chat.int/v1/api/v1/chat/completions"
     assert "Authorization" not in calls[1]["headers"]
     assert calls[1]["payload"]["messages"] == [{"role": "user", "content": "ping"}]
     assert calls[1]["payload"]["user"] == "uc"
-
-
-def test_ai_platform_smoke_stays_on_chat_without_responses_path(monkeypatch):
-    svc = RuntimeProfileTestService(_ai_settings())
-    calls = _record_calls(svc, monkeypatch)
-
-    ok, _msg = asyncio.run(svc._test_llm(_ai_cfg(), runtime_type="native"))
-
-    assert ok is True
-    assert calls[1]["url"] == "https://chat.int/v1/api/v1/chat/completions"
-    assert "Authorization" not in calls[1]["headers"]

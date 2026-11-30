@@ -49,9 +49,7 @@ class RuntimeProfileTestService:
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
     )
 
-    async def run_test(
-        self, target: str, config: dict, runtime_type: str | None = None, *, proxy_name: str | None = None
-    ) -> tuple[bool, str]:
+    async def run_test(self, target: str, config: dict, *, proxy_name: str | None = None) -> tuple[bool, str]:
         if target == "proxy":
             return await self._test_proxy(config, proxy_name=proxy_name)
         if target == "github":
@@ -69,7 +67,7 @@ class RuntimeProfileTestService:
         if target == "pgsql":
             return await self._test_pgsql(config)
         if target == "llm":
-            return await self._test_llm(config, runtime_type=runtime_type)
+            return await self._test_llm(config)
         if target == IMAGE_ANALYSIS_SECTION:
             return await self._test_image_analysis(config)
         return False, f"Unsupported test target: {target}"
@@ -438,7 +436,7 @@ class RuntimeProfileTestService:
         name = str(instance.get("name") or base_url)
         return True, f"Confluence connection OK for {name}."
 
-    async def _test_llm(self, config: dict, runtime_type: str | None = None) -> tuple[bool, str]:
+    async def _test_llm(self, config: dict) -> tuple[bool, str]:
         from app.contracts.llm_catalog import normalize_provider
 
         llm_cfg = config.get("llm") if isinstance(config.get("llm"), dict) else {}
@@ -450,7 +448,7 @@ class RuntimeProfileTestService:
             return False, "LLM model is required."
 
         if provider == "ai_platform":
-            return await self._test_ai_platform(llm_cfg, model, runtime_type=runtime_type, config=config)
+            return await self._test_ai_platform(llm_cfg, model, config=config)
 
         api_key = str(llm_cfg.get("api_key") or "").strip()
         if not api_key:
@@ -532,7 +530,6 @@ class RuntimeProfileTestService:
         llm_cfg: dict,
         model: str,
         *,
-        runtime_type: str | None = None,
         config: dict | None = None,
         connector: str = "llm",
         connector_label: str = "the model provider",
@@ -552,14 +549,10 @@ class RuntimeProfileTestService:
         responses = ap.get("responses") if isinstance(ap.get("responses"), dict) else {}
         ib2b = ap.get("ib2b") if isinstance(ap.get("ib2b"), dict) else {}
         auth = ap.get("auth") if isinstance(ap.get("auth"), dict) else {}
-        # Mirror the runtimes: native prefers the Responses endpoint when one is
-        # configured, the OpenCode adapter only speaks chat/completions, and so
-        # does inspect-image, which is what an image smoke test stands in for.
-        use_responses = (
-            str(runtime_type or "native").strip().lower() != "opencode"
-            and bool(str(responses.get("uri") or "").strip())
-            and not image_data_uri
-        )
+        # Mirror the runtime: it prefers the Responses endpoint when one is
+        # configured. inspect-image only speaks chat/completions, which is
+        # what an image smoke test stands in for.
+        use_responses = bool(str(responses.get("uri") or "").strip()) and not image_data_uri
         endpoint_config = responses if use_responses else chat
         chat_host = str(endpoint_config.get("host") or chat.get("host") or "").strip()
         chat_uri = str(endpoint_config.get("uri") or "/v1/api/v1/chat/completions").strip()

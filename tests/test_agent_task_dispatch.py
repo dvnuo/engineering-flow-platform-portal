@@ -540,7 +540,6 @@ def test_agent_async_task_dispatch_applies_request_inference_overrides(db_sessio
     db.commit()
     db.refresh(runtime_profile)
 
-    agent.runtime_type = "native"
     agent.runtime_profile_id = runtime_profile.id
     db.add(agent)
     db.commit()

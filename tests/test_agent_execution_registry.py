@@ -45,7 +45,6 @@ def _db_session():
         pvc_name="pvc-registry",
         endpoint_path="/",
         agent_type="workspace",
-        runtime_type="opencode",
     )
     db.add(agent)
     db.commit()
@@ -71,7 +70,8 @@ def test_chat_execution_registry_records_start_and_terminal_without_prompt_text(
         assert execution is not None
         assert execution.status == "running"
         assert execution.kind == "chat"
-        assert execution.runtime_type == "opencode"
+        # The engine an assistant ran on is no longer recorded with a run.
+        assert execution.runtime_type is None
         assert "sensitive prompt text" not in (execution.metadata_json or "")
 
         finish_chat_response_best_effort(
@@ -100,7 +100,6 @@ def test_chat_stream_observer_marks_stale_without_terminal_event(monkeypatch):
             kind="chat",
             status="running",
             source="portal",
-            runtime_type="opencode",
         )
         import app.services.agent_execution_registry as registry_module
 
@@ -166,7 +165,6 @@ def test_chat_stream_observer_records_a_stopped_run_as_cancelled_without_an_erro
             kind="chat",
             status="running",
             source="portal",
-            runtime_type="native",
         )
         import app.services.agent_execution_registry as registry_module
 

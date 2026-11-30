@@ -5,9 +5,9 @@ from _js_extract_helpers import _extract_js_function
 
 def test_system_prompt_ui_uses_single_runtime_contract():
     source = Path('app/static/js/chat_ui.js').read_text(encoding='utf-8')
-    assert 'function getAgentRuntimeType(agent)' in source
+    # The sections come from what the runtime reports, never from a runtime type.
+    assert 'getAgentRuntimeType' not in source
     assert 'AGENTS' in source
-    assert 'OpenCode runtime only supports AGENTS.md' not in source
 
 
 def test_load_system_prompt_config_runtime_aware_sections():
@@ -32,5 +32,5 @@ def test_editor_and_save_do_not_force_runtime_specific_prompt_rules():
     assert 'enabledCheckbox.disabled = !canDisable;' in editor_fn
     assert 'AGENTS.md is always active' not in editor_fn
 
-    assert "runtimeIsOpenCode" not in save_fn
+    assert "runtimeType" not in save_fn
     assert 'enabledCheckbox.disabled ? true : enabledCheckbox.checked' in save_fn

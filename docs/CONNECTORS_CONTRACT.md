@@ -76,7 +76,7 @@ server-trusted form into the runtime execution metadata:
 
 ## 3. Runtime tool `browser`
 
-Registered by the native runtime when `enable_browser_tool` is true (always visible to the
+Registered by the runtime when `enable_browser_tool` is true (always visible to the
 model in that case, even under an `enabled_tools` allowlist).
 
 Arguments

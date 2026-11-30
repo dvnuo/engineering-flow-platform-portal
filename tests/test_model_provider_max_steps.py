@@ -1,6 +1,6 @@
 """The Model provider's step limit: Max steps per message.
 
-One chat message may take many model calls; the native runtime stops at a cap
+One chat message may take many model calls; the runtime stops at a cap
 (``DEFAULT_MAX_STEPS`` by default) and the Portal offers Continue. The cap is a Model provider
 connector setting: the administrator's Default connectors hold the default,
 every member may set their own, and a member who sets none follows the

@@ -27,7 +27,7 @@ def test_agent_model_fields():
     assert "owner_user_id" in columns
     assert "agent_type" in columns
     assert "runtime_profile_id" in columns
-    assert "runtime_type" in columns
+    assert "runtime_type" not in columns
     assert "agent_settings_repo_url" in columns
     assert "agent_settings_branch" in columns
     assert "agent_settings_subdir" in columns
@@ -51,7 +51,7 @@ def test_agent_response_schema():
     assert "effective_agent_settings_repo_url" in fields
     assert "effective_agent_settings_branch" in fields
     assert "effective_agent_settings_subdir" in fields
-    assert "runtime_type" in fields
+    assert "runtime_type" not in fields
 
 
 def test_agent_response_normalizes_legacy_repo_url():
@@ -231,34 +231,10 @@ def test_create_agent_applies_backend_defaults_when_fields_omitted(monkeypatch):
         response = client.post("/api/agents", json={"name": "defaulted-agent"})
         assert response.status_code == 200
         body = response.json()
-        assert body["runtime_type"] == "native"
+        assert "runtime_type" not in body
         assert body["image"] == "ghcr.io/acme/portal-agent:v2.4.1"
         assert body["branch"] is None
         assert body["repo_url"] is None
-    finally:
-        cleanup()
-
-
-def test_create_agent_uses_default_runtime_type_setting_when_omitted(monkeypatch):
-    client, _db, cleanup = _build_agents_client_with_overrides()
-    try:
-        import app.api.agents as agents_api
-
-        monkeypatch.setattr(agents_api.settings, "enabled_runtime_types", "native,opencode")
-        monkeypatch.setattr(agents_api.settings, "default_runtime_type", "opencode")
-        monkeypatch.setattr(agents_api.settings, "default_opencode_runtime_image_repo", "ghcr.io/acme/opencode")
-        monkeypatch.setattr(agents_api.settings, "default_opencode_runtime_image_tag", "v3")
-        monkeypatch.setattr(
-            "app.api.agents.k8s_service.create_agent_runtime",
-            lambda _agent: SimpleNamespace(status="running", message=None),
-        )
-
-        response = client.post("/api/agents", json={"name": "default-opencode-agent"})
-
-        assert response.status_code == 200
-        body = response.json()
-        assert body["runtime_type"] == "opencode"
-        assert body["image"] == "ghcr.io/acme/opencode:v3"
     finally:
         cleanup()
 
@@ -340,124 +316,12 @@ def test_defaults_return_runtime_and_skill_defaults(monkeypatch):
         assert body["default_agent_settings_repo_subdir"] == "profiles/default"
         assert "default_skill_repo_url" in body
         assert "default_skill_branch" in body
-        assert body["default_runtime_type"] == "native"
-        assert [item["value"] for item in body["runtime_types"]] == ["native", "opencode"]
-        native_runtime = next(item for item in body["runtime_types"] if item["value"] == "native")
-        opencode_runtime = next(item for item in body["runtime_types"] if item["value"] == "opencode")
-        assert native_runtime["label"] == "EFP Native Runtime"
-        assert native_runtime["default_mount_path"] == "/workspace"
-        assert opencode_runtime["label"] == "OpenCode Runtime"
-        assert opencode_runtime["image_repo"] == "ghcr.io/dvnuo/efp-opencode-runtime"
-        assert opencode_runtime["image_tag"] == "1.14.39"
-        assert opencode_runtime["default_mount_path"] == "/workspace"
-        # opencode stays in the matrix for existing agents but is not offered
-        # for new ones until ENABLED_RUNTIME_TYPES lists it.
-        assert native_runtime["enabled"] is True
-        assert opencode_runtime["enabled"] is False
-        assert body["enabled_runtime_types"] == ["native"]
+        # One runtime: no engine to choose, so no default one and no matrix.
+        assert not [key for key in body if "runtime_type" in key]
         assert "enable_runtime_source_overlay" not in body
         assert body["mount_path"] == "/workspace"
         assert body["default_repo_url"] == body["default_skill_repo_url"]
         assert body["default_branch"] == body["default_skill_branch"]
-    finally:
-        cleanup()
-
-
-def test_defaults_invalid_runtime_type_falls_back_to_native(monkeypatch):
-    client, _db, cleanup = _build_agents_client_with_overrides()
-    try:
-        import app.api.agents as agents_api
-
-        monkeypatch.setattr(agents_api.settings, "default_runtime_type", "bad")
-        response = client.get("/api/agents/defaults")
-        assert response.status_code == 200
-        body = response.json()
-        assert body["default_runtime_type"] == "native"
-        assert {item["value"] for item in body["runtime_types"]} == {"native", "opencode"}
-    finally:
-        cleanup()
-
-
-def test_defaults_mark_every_listed_runtime_type_enabled(monkeypatch):
-    client, _db, cleanup = _build_agents_client_with_overrides()
-    try:
-        import app.api.agents as agents_api
-
-        monkeypatch.setattr(agents_api.settings, "enabled_runtime_types", "native,opencode")
-        body = client.get("/api/agents/defaults").json()
-        assert body["enabled_runtime_types"] == ["native", "opencode"]
-        assert [item["enabled"] for item in body["runtime_types"]] == [True, True]
-    finally:
-        cleanup()
-
-
-def test_defaults_default_runtime_type_is_always_an_enabled_marker(monkeypatch):
-    client, _db, cleanup = _build_agents_client_with_overrides()
-    try:
-        import app.api.agents as agents_api
-
-        monkeypatch.setattr(agents_api.settings, "default_runtime_type", "opencode")
-        monkeypatch.setattr(agents_api.settings, "enabled_runtime_types", "native")
-        body = client.get("/api/agents/defaults").json()
-        # The wizard preselects default_runtime_type, so it must be a card it renders.
-        assert body["default_runtime_type"] == "native"
-        assert [item["value"] for item in body["runtime_types"]] == ["native", "opencode"]
-    finally:
-        cleanup()
-
-
-def test_create_agent_rejects_runtime_type_that_is_not_enabled(monkeypatch):
-    client, _db, cleanup = _build_agents_client_with_overrides()
-    try:
-        provisioned = []
-        monkeypatch.setattr(
-            "app.api.agents.k8s_service.create_agent_runtime",
-            lambda agent: provisioned.append(agent.runtime_type) or SimpleNamespace(status="running", message=None),
-        )
-        response = client.post("/api/agents", json={"name": "wants-opencode", "runtime_type": "opencode"})
-        assert response.status_code == 422
-        assert "opencode" in response.json()["detail"]
-        assert "ENABLED_RUNTIME_TYPES" in response.json()["detail"]
-        assert provisioned == []
-    finally:
-        cleanup()
-
-
-def test_create_agent_omitted_runtime_type_uses_an_enabled_marker(monkeypatch):
-    client, _db, cleanup = _build_agents_client_with_overrides()
-    try:
-        import app.api.agents as agents_api
-
-        monkeypatch.setattr(agents_api.settings, "default_runtime_type", "opencode")
-        monkeypatch.setattr(agents_api.settings, "enabled_runtime_types", "native")
-        monkeypatch.setattr(
-            "app.api.agents.k8s_service.create_agent_runtime",
-            lambda _agent: SimpleNamespace(status="running", message=None),
-        )
-        response = client.post("/api/agents", json={"name": "defaulted-agent"})
-        assert response.status_code == 200
-        assert response.json()["runtime_type"] == "native"
-    finally:
-        cleanup()
-
-
-def test_patch_runtime_type_to_a_marker_that_is_not_enabled_returns_422(monkeypatch):
-    client, _db, cleanup = _build_agents_client_with_overrides()
-    try:
-        monkeypatch.setattr("app.api.agents.k8s_service.create_agent_runtime", lambda _agent: SimpleNamespace(status="running", message=None))
-        updates = []
-        monkeypatch.setattr(
-            "app.api.agents.k8s_service.update_agent_runtime",
-            lambda agent: updates.append(agent.runtime_type) or SimpleNamespace(status="running", message=None),
-        )
-        created = client.post("/api/agents", json={"name": "agent"}).json()
-        resp = client.patch(f"/api/agents/{created['id']}", json={"runtime_type": "opencode"})
-        assert resp.status_code == 422
-        assert "ENABLED_RUNTIME_TYPES" in resp.json()["detail"]
-        assert updates == []
-        # Re-stating the current runtime is not a switch and stays allowed.
-        same = client.patch(f"/api/agents/{created['id']}", json={"runtime_type": "native"})
-        assert same.status_code == 200
     finally:
         cleanup()
 
@@ -656,7 +520,6 @@ def test_agent_chat_model_profile_endpoint_returns_safe_summary(monkeypatch):
         assert body == {
             "runtime_profile_id": profile.id,
             "revision": 7,
-            "runtime_type": "native",
             "provider": "github_copilot",
             "current_model": "gpt-6-luna",
             "current_reasoning_effort": "medium",
@@ -703,7 +566,6 @@ def test_agent_chat_model_profile_endpoint_returns_empty_when_profile_missing(mo
         assert resp_none.json() == {
             "runtime_profile_id": None,
             "revision": None,
-            "runtime_type": "native",
             "provider": "",
             "current_model": "",
             "current_reasoning_effort": "medium",
@@ -729,7 +591,6 @@ def test_agent_chat_model_profile_endpoint_returns_empty_when_profile_missing(mo
         assert resp_missing.json() == {
             "runtime_profile_id": None,
             "revision": None,
-            "runtime_type": "native",
             "provider": "",
             "current_model": "",
             "current_reasoning_effort": "medium",
@@ -778,7 +639,6 @@ def test_agent_chat_model_profile_does_not_infer_provider_model_from_defaults(mo
         assert resp.json() == {
             "runtime_profile_id": profile.id,
             "revision": 2,
-            "runtime_type": "native",
             "provider": "",
             "current_model": "",
             "current_reasoning_effort": "medium",
@@ -1185,92 +1045,6 @@ def test_agent_response_includes_effective_skill_defaults(monkeypatch):
         cleanup()
 
 
-def test_create_agent_accepts_opencode_runtime_choice(monkeypatch):
-    client, _db, cleanup = _build_agents_client_with_overrides()
-    try:
-        import app.api.agents as agents_api
-
-        monkeypatch.setattr(agents_api.settings, "default_opencode_runtime_image_repo", "ghcr.io/acme/opencode")
-        monkeypatch.setattr(agents_api.settings, "default_opencode_runtime_image_tag", "v1")
-        monkeypatch.setattr("app.api.agents.k8s_service.create_agent_runtime", lambda _agent: SimpleNamespace(status="running", message=None))
-        monkeypatch.setattr(agents_api.settings, "enabled_runtime_types", "native,opencode")
-        response = client.post("/api/agents", json={"name": "legacy-agent", "runtime_type": "opencode"})
-        assert response.status_code == 200
-        body = response.json()
-        assert body["runtime_type"] == "opencode"
-        assert body["image"] == "ghcr.io/acme/opencode:v1"
-    finally:
-        cleanup()
-
-def test_patch_runtime_type_native_marker_is_ignored(monkeypatch):
-    client, _db, cleanup = _build_agents_client_with_overrides()
-    try:
-        monkeypatch.setattr("app.api.agents.k8s_service.create_agent_runtime", lambda _agent: SimpleNamespace(status="running", message=None))
-        calls = {"n": 0}
-        monkeypatch.setattr(
-            "app.api.agents.k8s_service.update_agent_runtime",
-            lambda _agent: calls.__setitem__("n", calls["n"] + 1) or SimpleNamespace(status="running", message=None),
-        )
-        created = client.post("/api/agents", json={"name": "agent"}).json()
-        resp = client.patch(f"/api/agents/{created['id']}", json={"runtime_type": "native"})
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["runtime_type"] == "native"
-        assert calls["n"] == 0
-    finally:
-        cleanup()
-
-
-def test_patch_runtime_type_opencode_choice_updates_image(monkeypatch):
-    client, _db, cleanup = _build_agents_client_with_overrides()
-    try:
-        import app.api.agents as agents_api
-
-        monkeypatch.setattr(agents_api.settings, "default_opencode_runtime_image_repo", "ghcr.io/acme/opencode")
-        monkeypatch.setattr(agents_api.settings, "default_opencode_runtime_image_tag", "v2")
-        monkeypatch.setattr("app.api.agents.k8s_service.create_agent_runtime", lambda _agent: SimpleNamespace(status="running", message=None))
-        updates = []
-        monkeypatch.setattr(
-            "app.api.agents.k8s_service.update_agent_runtime",
-            lambda agent: updates.append((agent.runtime_type, agent.image, agent.mount_path)) or SimpleNamespace(status="running", message=None),
-        )
-        monkeypatch.setattr(agents_api.settings, "enabled_runtime_types", "native,opencode")
-        created = client.post("/api/agents", json={"name": "agent"}).json()
-        resp = client.patch(f"/api/agents/{created['id']}", json={"runtime_type": "opencode"})
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["runtime_type"] == "opencode"
-        assert body["image"] == "ghcr.io/acme/opencode:v2"
-        assert updates == [("opencode", "ghcr.io/acme/opencode:v2", "/workspace")]
-    finally:
-        cleanup()
-
-
-def test_patch_invalid_runtime_type_returns_422(monkeypatch):
-    client, _db, cleanup = _build_agents_client_with_overrides()
-    try:
-        monkeypatch.setattr("app.api.agents.k8s_service.create_agent_runtime", lambda _agent: SimpleNamespace(status="running", message=None))
-        created = client.post("/api/agents", json={"name": "agent"}).json()
-        resp = client.patch(f"/api/agents/{created['id']}", json={"runtime_type": "bad"})
-        assert resp.status_code == 422
-    finally:
-        cleanup()
-
-
-def test_patch_null_runtime_type_returns_422_and_does_not_mutate_agent(monkeypatch):
-    client, _db, cleanup = _build_agents_client_with_overrides()
-    try:
-        monkeypatch.setattr("app.api.agents.k8s_service.create_agent_runtime", lambda _agent: SimpleNamespace(status="running", message=None))
-        created = client.post("/api/agents", json={"name": "agent"}).json()
-        resp = client.patch(f"/api/agents/{created['id']}", json={"runtime_type": None})
-        assert resp.status_code == 422
-        assert resp.json()["detail"] == "runtime_type cannot be null"
-        after = client.get(f"/api/agents/{created['id']}").json()
-        assert after["runtime_type"] == "native"
-    finally:
-        cleanup()
-
-
 def test_create_agent_backend_defaults_mount_path_to_workspace(monkeypatch):
     client, db, cleanup = _build_agents_client_with_overrides()
     try:
@@ -1284,47 +1058,38 @@ def test_create_agent_backend_defaults_mount_path_to_workspace(monkeypatch):
         cleanup()
 
 
-def test_patch_runtime_type_native_marker_does_not_rewrite_mount_path(monkeypatch):
+def test_a_runtime_type_sent_by_an_older_client_is_ignored(monkeypatch):
     client, db, cleanup = _build_agents_client_with_overrides()
     try:
+        import app.api.agents as agents_api
+
+        monkeypatch.setattr(agents_api.settings, "default_agent_image_repo", "ghcr.io/acme/portal-agent")
+        monkeypatch.setattr(agents_api.settings, "default_agent_image_tag", "v2.4.1")
         monkeypatch.setattr("app.api.agents.k8s_service.create_agent_runtime", lambda _agent: SimpleNamespace(status="running", message=None))
-        calls = {"n": 0}
+        updates = []
         monkeypatch.setattr(
             "app.api.agents.k8s_service.update_agent_runtime",
-            lambda _agent: calls.__setitem__("n", calls["n"] + 1) or SimpleNamespace(status="running", message=None),
+            lambda agent: updates.append(agent.id) or SimpleNamespace(status="running", message=None),
         )
-        created = client.post("/api/agents", json={"name": "agent"}).json()
-        resp = client.patch(f"/api/agents/{created['id']}", json={"runtime_type": "native"})
-        assert resp.status_code == 200
-        agent = db.get(Agent, created["id"])
-        assert agent.mount_path == "/workspace"
-        assert calls["n"] == 0
-    finally:
-        cleanup()
 
+        # Whatever the field says, the assistant runs on the one runtime image.
+        created = client.post("/api/agents", json={"name": "agent", "runtime_type": "opencode", "mount_path": "/custom/workspace"})
+        assert created.status_code == 200
+        assert "runtime_type" not in created.json()
+        assert created.json()["image"] == "ghcr.io/acme/portal-agent:v2.4.1"
 
-def test_patch_runtime_type_does_not_override_custom_mount_path(monkeypatch):
-    client, db, cleanup = _build_agents_client_with_overrides()
-    try:
-        monkeypatch.setattr("app.api.agents.k8s_service.create_agent_runtime", lambda _agent: SimpleNamespace(status="running", message=None))
-        monkeypatch.setattr("app.api.agents.k8s_service.update_agent_runtime", lambda _agent: SimpleNamespace(status="running", message=None))
-        created = client.post("/api/agents", json={"name": "agent", "mount_path": "/custom/workspace"}).json()
-        resp = client.patch(f"/api/agents/{created['id']}", json={"runtime_type": "native"})
-        assert resp.status_code == 200
-        agent = db.get(Agent, created["id"])
+        for value in ("native", "opencode", "bad", None):
+            resp = client.patch(f"/api/agents/{created.json()['id']}", json={"runtime_type": value})
+            assert resp.status_code == 200
+            assert "runtime_type" not in resp.json()
+        agent = db.get(Agent, created.json()["id"])
+        assert agent.image == "ghcr.io/acme/portal-agent:v2.4.1"
         assert agent.mount_path == "/custom/workspace"
+        # Nothing changed, so the pod was not re-provisioned.
+        assert updates == []
     finally:
         cleanup()
 
-
-def test_create_invalid_runtime_type_returns_422(monkeypatch):
-    client, _db, cleanup = _build_agents_client_with_overrides()
-    try:
-        monkeypatch.setattr("app.api.agents.k8s_service.create_agent_runtime", lambda _agent: SimpleNamespace(status="running", message=None))
-        resp = client.post("/api/agents", json={"name": "bad", "runtime_type": "bad"})
-        assert resp.status_code == 422
-    finally:
-        cleanup()
 
 def test_agents_api_runtime_overlay_no_default_agent_repo_fallback_source_marker():
     from pathlib import Path

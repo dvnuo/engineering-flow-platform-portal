@@ -75,8 +75,7 @@ RUNTIME_PROFILE_CLI_TOOL_INSTRUCTIONS = (
     "connector to fix in Portal > Connectors instead of guessing or inventing tokens."
 )
 
-# Appended for a native runtime when the Image analysis connector is
-# configured. The native runtime holds the same string under the same name
+# Appended when the Image analysis connector is configured. The runtime holds the same string under the same name
 # (src/runtime_profile_projection.py); change the two together.
 RUNTIME_PROFILE_IMAGE_ANALYSIS_INSTRUCTIONS = (
     "Images are read through the inspect-image CLI on AI Platform (the Image analysis connector); the chat model cannot "
@@ -91,55 +90,11 @@ RUNTIME_PROFILE_IMAGE_ANALYSIS_INSTRUCTIONS = (
     "analyzed and that the Image analysis connector under Portal > Connectors needs checking."
 )
 
-OPENCODE_RUNTIME_RESTRICTION_FIELDS = frozenset(
-    {
-        "enabled_tools",
-        "disabled_tools",
-        "tool_permissions",
-        "allowed_external_systems",
-        "allowed_actions",
-        "allowed_adapter_actions",
-        "allowed_capability_ids",
-        "allowed_capability_types",
-        "resolved_action_mappings",
-        "unresolved_tools",
-        "unresolved_skills",
-        "unresolved_channels",
-        "unresolved_actions",
-        "skill_details",
-        "allowed_skills",
-        "denied_skills",
-        "denied_actions",
-        "denied_capability_types",
-        "skill_set",
-        "policy_context",
-        "derived_runtime_rules",
-    }
-)
 DEFAULT_LLM_REQUEST_TIMEOUT_MS = 300_000
 
 
-def is_opencode_runtime_type(runtime_type: str | None) -> bool:
-    return str(runtime_type or "").strip().lower() == "opencode"
-
-
-def runtime_profile_managed_sections(runtime_type: str | None = "native") -> list[str]:
-    sections = list(PORTAL_RUNTIME_PROFILE_SECTIONS)
-    if not is_opencode_runtime_type(runtime_type):
-        sections.append("instruction_texts")
-    return sections
-
-
-def strip_opencode_runtime_restrictions(
-    config: dict[str, Any] | None,
-    runtime_type: str | None,
-) -> dict[str, Any]:
-    projected = deepcopy(config) if isinstance(config, dict) else {}
-    if not is_opencode_runtime_type(runtime_type):
-        return projected
-    for key in OPENCODE_RUNTIME_RESTRICTION_FIELDS:
-        projected.pop(key, None)
-    return projected
+def runtime_profile_managed_sections() -> list[str]:
+    return [*PORTAL_RUNTIME_PROFILE_SECTIONS, "instruction_texts"]
 
 
 def _strip_runtime_owned_llm_fields(config: dict[str, Any]) -> dict[str, Any]:
@@ -310,12 +265,7 @@ def _has_image_analysis_config(config: dict[str, Any]) -> bool:
     return image_analysis_configured(config.get(IMAGE_ANALYSIS_SECTION))
 
 
-def _with_native_cli_tool_instructions(
-    config: dict[str, Any],
-    runtime_type: str | None,
-) -> dict[str, Any]:
-    if is_opencode_runtime_type(runtime_type):
-        return config
+def _with_cli_tool_instructions(config: dict[str, Any]) -> dict[str, Any]:
     texts: list[str] = []
     if _has_enabled_external_cli_config(config):
         texts.append(RUNTIME_PROFILE_CLI_TOOL_INSTRUCTIONS)
@@ -342,14 +292,13 @@ def build_canonical_profile_config(
     include_llm_credentials: bool = True,
     settings=None,
 ) -> dict[str, Any]:
-    """Build the runtime-agnostic canonical profile config.
+    """Build the canonical profile config.
 
-    This is everything a runtime needs EXCEPT the per-runtime projection
-    (LLM provider/model normalization, opencode field stripping, native CLI
-    tool instructions), which each runtime applies at boot via
-    :func:`project_canonical_for_runtime`. The LLM is normalized to the portal
-    canonical form (github_copilot + bare model). This is what the profile
-    Secret stores as its single ``config.json``.
+    This is everything the runtime needs EXCEPT the boot-time projection (LLM
+    provider/model normalization, CLI tool instructions), which the runtime
+    applies at boot via :func:`project_canonical_for_runtime`. The LLM is
+    normalized to the portal canonical form (github_copilot + bare model).
+    This is what the profile Secret stores as its single ``config.json``.
     """
     sanitized = sanitize_runtime_profile_config_dict(config or {})
     canonical = canonicalize_portal_runtime_profile_config(sanitized)
@@ -372,9 +321,9 @@ def build_canonical_profile_config(
     if isinstance(llm, dict):
         llm = _with_default_llm_fields(llm, default_llm)
         llm = materialize_ai_platform_llm_config(llm, settings=settings)
-        # "native" yields the portal canonical LLM form (github_copilot, bare
-        # model); each runtime re-projects to its own form at boot.
-        projected_llm = project_llm_for_runtime(llm, "native")
+        # The portal canonical LLM form (github_copilot, bare model); the
+        # runtime projects it again at boot, which changes nothing.
+        projected_llm = project_llm_for_runtime(llm)
         if not include_llm_credentials:
             projected_llm.pop("api_key", None)
             projected_llm.pop("oauth", None)
@@ -397,7 +346,7 @@ def build_canonical_profile_config(
     # The Image analysis connector stands apart from ``llm``: the stored
     # section (switch, model, account) is replaced by the one that also
     # carries the deployment's AI Platform endpoints, and left out when the
-    # connector is off, so a runtime never sees a half-described section.
+    # connector is off, so the runtime never sees a half-described section.
     image_analysis = materialize_image_analysis_config(canonical.get(IMAGE_ANALYSIS_SECTION), settings=settings)
     if image_analysis is None:
         canonical.pop(IMAGE_ANALYSIS_SECTION, None)
@@ -408,39 +357,33 @@ def build_canonical_profile_config(
     return _strip_runtime_owned_llm_fields(canonical)
 
 
-def project_canonical_for_runtime(
-    canonical: dict[str, Any] | None,
-    runtime_type: str | None,
-) -> dict[str, Any]:
-    """Apply the per-runtime projection to a canonical config.
+def project_canonical_for_runtime(canonical: dict[str, Any] | None) -> dict[str, Any]:
+    """Apply the boot-time projection to a canonical config.
 
-    The runtimes call this (a ported copy) at boot on the config parsed from
-    the Secret. Native re-normalizes the LLM to itself (a no-op) and gains the
-    CLI tool instructions; opencode re-normalizes the LLM to its
-    ``provider/model`` form and drops the opencode-restricted fields.
+    The runtime calls this (a ported copy) at boot on the config parsed from
+    the Secret: the LLM is normalized again (a no-op on a canonical config),
+    the context size and the step limit move to where the runtime reads them,
+    and the CLI tool instructions are added.
     """
     projected = deepcopy(canonical) if isinstance(canonical, dict) else {}
     llm = projected.get("llm")
     if isinstance(llm, dict):
-        projected_llm = project_llm_for_runtime(llm, runtime_type)
+        projected_llm = project_llm_for_runtime(llm)
         max_context_tokens = projected_llm.pop("max_context_tokens", None)
         max_steps = projected_llm.pop("max_steps", None)
         projected["llm"] = projected_llm
-        if not is_opencode_runtime_type(runtime_type) and isinstance(max_context_tokens, int):
+        if isinstance(max_context_tokens, int):
             projected["max_context_tokens"] = max_context_tokens
-        # The Model provider's step limit is the loop cap both runtimes read:
-        # RuntimeConfig.max_iterations on native (interactive chats), the
-        # primary agent's steps on OpenCode.
+        # The Model provider's step limit is the loop cap the runtime reads
+        # for interactive chats (RuntimeConfig.max_iterations).
         if isinstance(max_steps, int) and not isinstance(max_steps, bool) and max_steps > 0:
             projected["max_iterations"] = max_steps
-    projected = strip_opencode_runtime_restrictions(projected, runtime_type)
-    return _with_native_cli_tool_instructions(projected, runtime_type)
+    return _with_cli_tool_instructions(projected)
 
 
 def build_runtime_profile_context_config(
     config: dict[str, Any] | None,
     *,
-    runtime_type: str = "native",
     default_llm: dict[str, Any] | None = None,
     include_portal_sections: bool = True,
     include_llm_credentials: bool = True,
@@ -453,4 +396,4 @@ def build_runtime_profile_context_config(
         include_llm_credentials=include_llm_credentials,
         settings=settings,
     )
-    return project_canonical_for_runtime(canonical, runtime_type)
+    return project_canonical_for_runtime(canonical)

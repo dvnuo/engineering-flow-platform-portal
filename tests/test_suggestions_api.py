@@ -61,9 +61,7 @@ def _agent(db: Session, owner: User, *, status: str = "running", name: str = "De
         service_name="s",
         pvc_name="p",
     )
-    for key, value in (("visibility", "private"), ("runtime_type", "native")):
-        if hasattr(agent, key):
-            setattr(agent, key, value)
+    agent.visibility = "private"
     db.add(agent)
     db.commit()
     db.refresh(agent)

@@ -184,7 +184,7 @@ def materialize_image_analysis_config(section: Any, *, settings: Any = None) -> 
 def image_analysis_configured(section: Any) -> bool:
     """Whether a materialized image_analysis section can run inspect-image.
 
-    The rule the native runtime applies to the same section: it is on, the
+    The rule the runtime applies to the same section: it is on, the
     account is complete (username, password, usercase) and the deployment
     names both the chat host and the iB2B host. A stored section, which
     carries no endpoints, is never "configured"; materialize it first.

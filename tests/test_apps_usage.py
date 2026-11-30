@@ -354,7 +354,7 @@ def test_assistants_and_apps_roll_up_side_by_side_without_touching_each_other():
         assert service.rollup_day(TODAY) == 2
 
         chat = _rollups(db, app_id="")
-        assert [(row.agent_id, row.kind, row.credits, row.runtime_type) for row in chat] == [(agent.id, "chat", 0.8, "native")]
+        assert [(row.agent_id, row.kind, row.credits, row.runtime_type) for row in chat] == [(agent.id, "chat", 0.8, "")]
         assert [(row.app_id, row.kind, row.credits) for row in _rollups(db, runtime_type="app")] == [(app.id, "app_llm", 0.25)]
 
         # The app's calls are pruned away: its rows stay, the assistant's are recomputed as ever.
@@ -386,7 +386,7 @@ def test_old_app_calls_are_pruned_after_their_days_are_rolled_up():
         call(db, app, at=NOON - timedelta(days=10), tokens=(5, 5), credits=0.5)
         call(db, app, at=NOON - timedelta(days=365), tokens=(7, 7), credits=0.7)
         # An assistant's rollup of one of those days, with nothing left to rebuild it from.
-        db.add(UsageDailyRollup(day=long_ago.date(), user_id=user.id, agent_id=agent.id, runtime_type="native", kind="chat", model="gpt", executions=9, credits=9.0))
+        db.add(UsageDailyRollup(day=long_ago.date(), user_id=user.id, agent_id=agent.id, kind="chat", model="gpt", executions=9, credits=9.0))
         db.commit()
         service = UsageRollupService(db)
 
@@ -493,7 +493,7 @@ def test_the_administrations_usage_panel_and_csv_show_app_calls_under_the_apps_n
     body = overview.json()
     assert body["totals"]["executions"] == 2 and body["totals"]["credits"] == 3.0 and body["totals"]["members_active"] == 1
     assert [(row["kind"], row["executions"], row["credits"]) for row in body["by_kind"]] == [("app_llm", 2, 3.0)]
-    assert [(row["runtime_type"], row["executions"]) for row in body["by_runtime"]] == [("app", 2)]
+    assert "by_runtime" not in body
     assert [(row["user_id"], row["username"], row["credits"]) for row in body["top_members"]] == [(owner.id, "owner", 3.0)]
     (top,) = body["top_assistants"]
     assert (top["agent_id"], top["app_id"], top["name"], top["agent_type"]) == ("", app_id, "Mind map", "app")
@@ -503,7 +503,8 @@ def test_the_administrations_usage_panel_and_csv_show_app_calls_under_the_apps_n
     daily = harness.as_user("admin").get("/api/admin/usage/export.csv?days=7")
     assert daily.status_code == 200
     (row,) = list(csv.DictReader(io.StringIO(daily.text.lstrip(chr(0xFEFF)))))
-    assert (row["username"], row["agent_id"], row["runtime_type"], row["kind"], row["model"]) == ("owner", "", "app", "app_llm", "gpt-6-sol")
+    assert "runtime_type" not in row
+    assert (row["username"], row["agent_id"], row["kind"], row["model"]) == ("owner", "", "app_llm", "gpt-6-sol")
     assert (row["app_id"], row["app"], row["executions"], row["failed"], row["credits"]) == (app_id, "Mind map", "2", "1", "3.0")
     assert (row["input_tokens"], row["output_tokens"], row["actual_credits"], row["estimated_credits"]) == ("1010", "101", "3.0", "0.0")
 
@@ -511,7 +512,8 @@ def test_the_administrations_usage_panel_and_csv_show_app_calls_under_the_apps_n
     rows = list(csv.DictReader(io.StringIO(runs.text.lstrip(chr(0xFEFF)))))
     assert len(rows) == 2, "one line per model call; a connector request is not a run"
     assert {row["agent"] for row in rows} == {"Mind map"} and {row["app_id"] for row in rows} == {app_id}
-    assert {(row["username"], row["runtime_type"], row["kind"]) for row in rows} == {("owner", "app", "app_llm")}
+    assert {(row["username"], row["kind"]) for row in rows} == {("owner", "app_llm")}
+    assert all("runtime_type" not in row for row in rows)
     by_status = {row["status"]: row for row in rows}
     assert by_status["succeeded"]["credits"] == "2.5" and by_status["succeeded"]["credits_source"] == "provider"
     assert by_status["succeeded"]["duration_seconds"] == "1.5" and by_status["succeeded"]["execution_id"].startswith("app-")
@@ -552,14 +554,14 @@ def test_app_calls_stand_next_to_the_assistants_runs_in_the_same_lists():
         ]
 
         runs = service.execution_rows(7)
-        assert {(row["agent"], row["runtime_type"], row["kind"], row["app_id"]) for row in runs} == {
-            ("Mind map", "app", "app_llm", app.id),
-            ("Registry Agent", "native", "chat", ""),
+        assert {(row["agent"], row["kind"], row["app_id"]) for row in runs} == {
+            ("Mind map", "app_llm", app.id),
+            ("Registry Agent", "chat", ""),
         }
         assert len(runs) == 2
         assert all(set(row) == set(runs[0]) for row in runs), "one set of columns for the CSV"
         daily = service.daily_rows(7)
-        assert {(row["runtime_type"], row["app"]) for row in daily} == {("native", ""), ("app", "Mind map")}
+        assert {(row["kind"], row["app"]) for row in daily} == {("chat", ""), ("app_llm", "Mind map")}
 
         # A deleted app keeps its name in the reports (its row stays for good).
         app.deleted_at = now

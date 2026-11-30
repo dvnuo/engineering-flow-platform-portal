@@ -836,20 +836,16 @@ def test_the_connector_test_route_runs_the_target_against_the_submitted_form(mon
 )
 def test_a_section_counts_as_configured_only_with_a_reachable_enabled_instance(section, config, expected):
     assert _has_enabled_external_cli_config({section: config}) is expected
-    projected = project_canonical_for_runtime({section: config}, "native")
+    projected = project_canonical_for_runtime({section: config})
     assert (RUNTIME_PROFILE_CLI_TOOL_INSTRUCTIONS in (projected.get("instruction_texts") or [])) is expected
 
 
 def test_the_sections_reach_the_runtime_through_the_canonical_config():
     from app.services.runtime_profile_context_projection import build_runtime_profile_context_config
 
-    projected = build_runtime_profile_context_config({s: _copy(CANONICAL[s]) for s in SECTIONS}, runtime_type="native")
+    projected = build_runtime_profile_context_config({s: _copy(CANONICAL[s]) for s in SECTIONS})
     for section in SECTIONS:
         assert projected[section] == CANONICAL[section]
-    opencode = build_runtime_profile_context_config({s: _copy(CANONICAL[s]) for s in SECTIONS}, runtime_type="opencode")
-    for section in SECTIONS:
-        assert opencode[section] == CANONICAL[section]
-    assert "instruction_texts" not in opencode
 
 
 def test_cli_instructions_teach_each_troubleshooting_cli_verbatim():

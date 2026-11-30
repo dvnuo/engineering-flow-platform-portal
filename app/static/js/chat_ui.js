@@ -533,7 +533,7 @@ const state = {
   selectedAppTab: "",
   agentDefaults: null,
   gitRepoBranches: new Map(),
-  createAgentStep: "runtime",
+  createAgentStep: "name",
 };
 let hasRestoredPinnedToolPanel = false;
 let isApplyingPortalRoute = false;
@@ -1820,7 +1820,7 @@ function parseSkillSlashInput(text) {
 
 function toSkillSuggestion(item) {
   const skill = (item && typeof item === "object") ? item : null;
-  const name = typeof item === "string" ? item : (skill?.name || skill?.runtime_name || skill?.opencode_name || skill?.efp_name || "");
+  const name = typeof item === "string" ? item : (skill?.name || skill?.runtime_name || skill?.efp_name || "");
   const normalizedName = String(name || "").trim().toLowerCase().replaceAll("_", "-");
   const command = normalizeSkillCommand(normalizedName);
   const blockedReason = skill?.blocked_reason || "";
@@ -1830,9 +1830,7 @@ function toSkillSuggestion(item) {
   const descBase = typeof item === "string" ? t("Skill") : (skill?.description || t("Skill"));
   const desc = [descBase, status, blockedReason || compatibilityWarnings].filter(Boolean).join(" · ");
   const missingTools = Array.isArray(skill?.missing_tools) ? skill.missing_tools.join(", ") : "";
-  const missingRuntimeTools = Array.isArray(skill?.missing_runtime_tools)
-    ? skill.missing_runtime_tools.join(", ")
-    : (Array.isArray(skill?.missing_opencode_tools) ? skill.missing_opencode_tools.join(", ") : "");
+  const missingRuntimeTools = Array.isArray(skill?.missing_runtime_tools) ? skill.missing_runtime_tools.join(", ") : "";
   const titleText = [blockedReason, compatibilityWarnings].filter(Boolean).join(" · ");
   return {
     label: command,
@@ -1841,13 +1839,13 @@ function toSkillSuggestion(item) {
     title: titleText,
     callable: isCallable,
     blocked_reason: blockedReason,
-    runtime_compatibility: skill?.runtime_compatibility || skill?.opencode_compatibility || "",
+    runtime_compatibility: skill?.runtime_compatibility || "",
     runtime_equivalence: skill?.runtime_equivalence ?? "",
     programmatic: skill?.programmatic,
     permission_state: skill?.permission_state || "",
     missing_tools: missingTools,
     missing_runtime_tools: missingRuntimeTools,
-    runtime_name: skill?.runtime_name || skill?.opencode_name || "",
+    runtime_name: skill?.runtime_name || "",
     efp_name: skill?.efp_name || "",
     name: skill?.name || normalizedName,
     // `desc` above is the dropdown line, with status and blocked reason folded
@@ -1871,7 +1869,6 @@ function findCachedSkillForSlash(invocation, agentId = state.selectedAgentId) {
     const names = [
       skill?.name,
       skill?.runtime_name,
-      skill?.opencode_name,
       skill?.efp_name,
     ].filter(Boolean).map((x) => String(x).trim().toLowerCase().replaceAll("_", "-"));
     return names.includes(target);
@@ -2376,8 +2373,8 @@ function canonicalMessageToLegacyDisplayMessage(message = {}, index = 0) {
     requested_model: String(message.requested_model || ""),
     auto_tier: String(message.auto_tier || ""),
     model_fallback_reason: String(message.model_fallback_reason || ""),
-    // What the turn cost, for the line under the bubble: the adapter's usage
-    // object when it stamped one, else OpenCode's own info.tokens.
+    // What the turn cost, for the line under the bubble: the message's usage
+    // object when it carries one, else its own info.tokens.
     usage: (typeof assistantUsageObject === "function" ? assistantUsageObject(message) : null) || undefined,
     metadata: {
       source_of_truth: "runtime",
@@ -2661,7 +2658,7 @@ function groupSessionMessagesForDisplay(messages = []) {
 }
 
 function getAssistantGroupMessageIds(group) {
-  return (group?.messages || []).map((m) => m?.id || m?.message_id || m?.metadata?.runtime_message_id || m?.metadata?.opencode_message_id || "").filter(Boolean);
+  return (group?.messages || []).map((m) => m?.id || m?.message_id || m?.metadata?.runtime_message_id || "").filter(Boolean);
 }
 
 function getAssistantGroupMarkdown(group) {
@@ -2673,19 +2670,18 @@ function getAssistantGroupDisplayBlocks(group) {
 }
 
 // RUNTIME_EVENT_HELPER_START: assistantModelAttribution
-// Which model answered. The runtimes stamp `model` (what was actually sent;
+// Which model answered. The runtime stamps `model` (what was actually sent;
 // for Copilot auto the model Copilot picked for the turn), `requested_model`
 // (the auto id asked for), `auto_tier` and `model_fallback_reason` on
 // assistant messages, on the final chat payload and on usage.updated events;
 // history and live rows read them the same way. An auto id itself is never
-// the model that answered: it is only what was requested (OpenCode's own
-// record of an auto run says the auto id, a runtime image that predates the
-// attribution reports nothing better), so without a concrete id there is no
-// badge rather than a misleading one.
+// the model that answered: it is only what was requested (a runtime image
+// that predates the attribution reports nothing better), so without a
+// concrete id there is no badge rather than a misleading one.
 function isAutoModelId(value) {
   const text = String(value || "").trim().toLowerCase();
   // "auto" is the Balance tier; "auto-efficiency" / "auto-intelligence" name
-  // the other tiers. A provider prefix ("github-copilot/auto") is OpenCode's.
+  // the other tiers. An id may carry a provider prefix ("github_copilot/auto").
   return /^(?:[a-z0-9_.-]+\/)?auto(?:-[a-z]+)?$/.test(text);
 }
 
@@ -2846,7 +2842,7 @@ function latestAssistantModelAttribution(messages = []) {
 // Both runtimes stamp a `usage` object on the final chat payload and on the
 // stored assistant message (input_tokens, cached_input_tokens, output_tokens,
 // reasoning_tokens, `iterations`, `estimated_credits`, `cache_hit_ratio`,
-// `pricing` {model, tier, threshold_tokens}); the native runner's usage.updated
+// `pricing` {model, tier, threshold_tokens}); the runner's usage.updated
 // events carry the running total while the turn works. The figures ride in
 // the model badge's tooltip at the top right of the bubble, under the model
 // lines, so one hover says who answered and what it took. The estimate
@@ -2867,10 +2863,10 @@ function usageNumber(source, ...keys) {
 
 function assistantUsageObject(source) {
   // Where a usage object lives: on the payload or message itself, in its
-  // metadata, in an event's data, or as OpenCode's own info.tokens record
-  // (input/output/reasoning plus cache.read/write) next to info.cost.
+  // metadata, in an event's data, or as a canonical message's info.tokens
+  // record (input/output/reasoning plus cache.read/write) next to info.cost.
   if (!source || typeof source !== "object") return null;
-  // A stored native assistant message keeps the whole run's totals under
+  // A stored assistant message keeps the whole run's totals under
   // metadata.run_usage; its own usage is only the last model step's.
   const layers = [source.metadata?.run_usage, source.usage, source.metadata?.usage, source.data?.usage, source.payload?.usage];
   for (const layer of layers) {
@@ -3013,7 +3009,7 @@ function sumVisibleAssistantCredits(root) {
   return seen ? total : null;
 }
 
-// Budget pause. The native runner stops a turn that crossed its credits guard
+// Budget pause. The runner stops a turn that crossed its credits guard
 // or iteration cap and says so: `terminal_reason: "budget_paused"` on the
 // final payload (with a `budget_pause` object) and a run_budget_paused event
 // while running. The answer already summarizes progress; the notice says why
@@ -3460,8 +3456,7 @@ function removeLatestOptimisticUserRow(options = {}) {
   const persisted =
     latest.dataset.persisted === "1"
     || latest.dataset.messageId
-    || latest.dataset.runtimeMessageId
-    || latest.dataset.opencodeMessageId;
+    || latest.dataset.runtimeMessageId;
   if (persisted) return false;
   const row = latest.closest?.(".message-row");
   (row || latest).remove();
@@ -3478,8 +3473,7 @@ function removeOptimisticUserRowForRequest(requestCtx = {}) {
   const exactPersisted =
     exact?.dataset.persisted === "1"
     || exact?.dataset.messageId
-    || exact?.dataset.runtimeMessageId
-    || exact?.dataset.opencodeMessageId;
+    || exact?.dataset.runtimeMessageId;
   if (exact && !exactPersisted) {
     const row = exact.closest?.(".message-row");
     (row || exact).remove();
@@ -3493,8 +3487,7 @@ function removeOptimisticUserRowForRequest(requestCtx = {}) {
   const persisted =
     last.dataset.persisted === "1"
     || last.dataset.messageId
-    || last.dataset.runtimeMessageId
-    || last.dataset.opencodeMessageId;
+    || last.dataset.runtimeMessageId;
 
   if (persisted) return false;
 
@@ -3524,21 +3517,10 @@ function disconnectEventSocket({ clearReconnect = true } = {}) {
   state.eventWsRequestId = null;
 }
 
+// An event type as the UI names it. The runtime's own names are used as they
+// are; this is the one place they are trimmed.
 function normalizeRuntimeEventTypeAlias(type) {
-  const normalized = String(type || "").trim();
-  if (normalized.startsWith("session.next.")) return normalized;
-  const aliases = {
-    // Transitional parser only for older runtime builds; UI uses runtime.* names.
-    "opencode.reasoning": "runtime.reasoning",
-    "opencode.tool": "runtime.tool",
-    "opencode.step.started": "runtime.step.started",
-    "opencode.step.finished": "runtime.step.finished",
-    "opencode.raw": "runtime.raw",
-    "opencode.status.validated": "runtime.status.validated",
-  };
-  if (aliases[normalized]) return aliases[normalized];
-  if (normalized.startsWith("opencode.")) return "runtime.raw";
-  return normalized;
+  return String(type || "").trim();
 }
 
 function isTrackableStreamEvent(type) {
@@ -3727,9 +3709,8 @@ function normalizeRuntimeEvent(payload) {
     created_at: candidate?.created_at || mergedData.created_at || "",
     summary: candidate?.summary || mergedData.summary || mergedData.message || "",
     replayed,
-    // Where the event sits in its run, when the runtime numbers them (the
-    // native runtime does); a merged copy of several deltas also says where
-    // it starts.
+    // Where the event sits in its run; a merged copy of several deltas also
+    // says where it starts.
     run_seq: Number(pickField("run_seq")) || 0,
     run_seq_from: Number(pickField("run_seq_from")) || 0,
   };
@@ -4767,7 +4748,7 @@ function reduceAgentTimelineEvent(chatState, event) {
   } else if (type.startsWith("provider.") || type === "model.retry" || type === "question.requested" || type === "run_budget_paused") {
     changed = reduceAgentTimelineGenericEvent(timeline, event, type);
   }
-  // usage.updated falls through on purpose. The native runtime sends one per
+  // usage.updated falls through on purpose. The runtime sends one per
   // LLM call (token counts plus the model that answered); it stays a trackable
   // event so the live model badge and the stream snapshot still see it, but a
   // "Usage updated / completed" row per step told the reader nothing and
@@ -5166,8 +5147,8 @@ function markStreamTerminalFromEvent(chatState, entry = {}) {
   return false;
 }
 
-// A runtime that keeps a journal of each run (the native runtime) numbers its
-// events, run_seq 1, 2, 3... per run. The page keeps the last number it has
+// The runtime keeps a journal of each run and numbers its events, run_seq
+// 1, 2, 3... per run. The page keeps the last number it has
 // drawn of the run it follows, so that of the two copies of every event (chat
 // stream, event socket) the second is recognised by its number, a socket that
 // opens again asks for what came after it (after_seq), and a gap reads as a
@@ -8134,7 +8115,6 @@ function agentMatchesFilters(agent) {
     agent?.name,
     agent?.description,
     agent?.status,
-    agent?.runtime_type,
     agent?.visibility,
     agent?.last_error,
     agentScopeLabel(agent),
@@ -8213,9 +8193,7 @@ function renderAgentList() {
       const unreadBadge = chatState?.unreadCount ? `<span class="portal-agent-unread">${chatState.unreadCount}</span>` : "";
       let runtimeBadge = "";
       if (hasActiveChatRequestForAgent(agent.id)) runtimeBadge = `<span class="portal-agent-chat-badge is-running">${t("running")}</span>`;
-      const runtimeType = String(agent.runtime_type || "native").trim().toLowerCase() || "native";
-      const runtimeTypeBadge = `<span class="portal-agent-chat-badge">${safe(runtimeType)}</span>`;
-      const rowBadges = `${runtimeTypeBadge}${runtimeBadge}${unreadBadge}${sharedBadge}`;
+      const rowBadges = `${runtimeBadge}${unreadBadge}${sharedBadge}`;
       const statusLabel = t("Status: {status}", { status });
       const dotClass = `portal-agent-status-dot status-${safe(status)}${health.busy ? " is-pulsing" : ""}`;
       row.innerHTML = `
@@ -8390,7 +8368,6 @@ function renderAgentMeta(agent) {
   const effectiveSkillRepoUrl = agent.effective_skill_repo_url || agent.skill_repo_url || state.agentDefaults?.default_skill_repo_url || "";
   const effectiveSkillBranch = agent.effective_skill_branch || agent.skill_branch || state.agentDefaults?.default_skill_branch || "";
   const isDefaultSkillRepo = !agent.skill_repo_url && !!effectiveSkillRepoUrl;
-  const runtimeType = String(agent.runtime_type || "native").trim().toLowerCase() || "native";
 
   // Build Skills Repository section if present.
   // Tool repo/branch configuration was intentionally removed from Portal agent flows in #318;
@@ -8451,10 +8428,6 @@ function renderAgentMeta(agent) {
       <div class="portal-detail-section">
         <div class="portal-detail-label">${t("Assistant ID")}</div>
         <code class="portal-detail-code">${safe(agent.id)}</code>
-      </div>
-      <div class="portal-detail-section">
-        <div class="portal-detail-label">${t("Runtime Type")}</div>
-        <div class="portal-detail-value">${safe(runtimeType)}</div>
       </div>
       <div class="portal-detail-section">
         <div class="portal-detail-label">${t("Image")}</div>
@@ -9324,8 +9297,8 @@ async function submitChatForSelectedAgent() {
       slash_command: matchedSkill ? {
         type: "skill",
         raw_name: slashInvocation.rawName,
-        name: matchedSkill.name || matchedSkill.runtime_name || matchedSkill.opencode_name || slashInvocation.name,
-        runtime_name: matchedSkill.runtime_name || matchedSkill.opencode_name || matchedSkill.name || slashInvocation.name,
+        name: matchedSkill.name || matchedSkill.runtime_name || slashInvocation.name,
+        runtime_name: matchedSkill.runtime_name || matchedSkill.name || slashInvocation.name,
         efp_name: matchedSkill.efp_name || "",
         arguments: slashInvocation.arguments,
         source: "portal-chat-ui",
@@ -12735,8 +12708,8 @@ async function restorePinnedToolPanelFromPreferencesOnce() {
 }
 
 // ===== toolbar actions =====
-// Portal has a lot of vocabulary — runtime profiles, delegations, native vs
-// opencode runtimes, skill repos — and had no in-app explanation of any of it,
+// Portal has a lot of vocabulary — runtime profiles, delegations, skill
+// repos — and had no in-app explanation of any of it,
 // nor any discoverable list of the keyboard shortcuts.
 // Help used to be one panel in the right-hand drawer, which left no room for
 // more than a glossary. It is a section now, with a topic list beside it, so a
@@ -13024,7 +12997,7 @@ function renderContextUsagePanel(snapshot) {
           ${t("Compact conversation")}
         </button>
         ${compactReason ? `<div class="portal-panel-note">${safe(compactReason)}</div>` : ""}
-        <div class="portal-panel-note">${t("Compact replaces older visible turns with a summary. Native sessions create a recovery checkpoint first; runtime support varies.")}</div>
+        <div class="portal-panel-note">${t("Compact replaces older visible turns with a summary. A recovery checkpoint is created first.")}</div>
       </div>
     </div>
   `, "context");
@@ -13143,7 +13116,7 @@ async function compactCurrentConversation() {
   if (!guardNoActiveChatRequestForAgent(agentId, "compact this conversation")) return;
   const confirmed = await showConfirm({
     title: t("Compact conversation"),
-    message: t("Older visible turns will be replaced by a summary. Native sessions create a recovery checkpoint first."),
+    message: t("Older visible turns will be replaced by a summary. A recovery checkpoint is created first."),
     confirmText: t("Compact"),
     cancelText: t("Cancel"),
   });
@@ -19619,7 +19592,7 @@ async function loadAgentDefaults(force = false) {
   return defaults;
 }
 
-const CREATE_AGENT_STEPS = ["runtime", "instructions", "skills", "review"];
+const CREATE_AGENT_STEPS = ["name", "instructions", "skills", "review"];
 
 function createAgentStepIndex(step) {
   const index = CREATE_AGENT_STEPS.indexOf(step);
@@ -19628,10 +19601,6 @@ function createAgentStepIndex(step) {
 
 function createAgentFieldValue(form, name) {
   return (form?.elements?.[name]?.value || "").toString().trim();
-}
-
-function createAgentRuntimeType(form, defaults) {
-  return normalizeRuntimeTypeValue(createAgentFieldValue(form, "runtime_type"), defaults || state.agentDefaults || {});
 }
 
 function setCreateAgentRepoFeedback(elementId, kind, message) {
@@ -19707,12 +19676,9 @@ async function refreshCreateRepoBranches(kind) {
 function renderCreateAgentReview(form, defaults) {
   const reviewEl = document.getElementById("create-agent-review");
   if (!reviewEl) return;
-  const runtimeType = createAgentRuntimeType(form, defaults);
-  const runtimeConfig = findRuntimeTypeConfig(defaults, runtimeType);
   const rows = [
     [t("Assistant Name"), createAgentFieldValue(form, "name") || t("Untitled")],
-    [t("Runtime Type"), runtimeType],
-    [t("Runtime Image"), runtimeImagePreview(runtimeConfig) || t("Configured default")],
+    [t("Runtime Image"), runtimeImagePreview(defaults) || t("Configured default")],
     [t("Instructions Repository"), createAgentFieldValue(form, "agent_settings_repo_url") || t("Configured default")],
     [t("Instructions Branch"), createAgentFieldValue(form, "agent_settings_branch") || t("Configured default")],
     [t("Skill Repository"), createAgentFieldValue(form, "skill_repo_url") || t("Configured default")],
@@ -19753,13 +19719,13 @@ function setCreateAgentStep(form, step) {
 }
 
 function validateCreateAgentStep(form) {
-  const step = form?.dataset?.currentStep || "runtime";
+  const step = form?.dataset?.currentStep || "name";
   const msgEl = document.getElementById("create-msg");
   if (msgEl) {
     msgEl.textContent = "";
     setModalFeedback(msgEl, "", "");
   }
-  if (step === "runtime") {
+  if (step === "name") {
     const nameInput = form?.elements?.["name"];
     if (nameInput && !nameInput.checkValidity()) {
       nameInput.reportValidity();
@@ -19770,13 +19736,13 @@ function validateCreateAgentStep(form) {
 }
 
 function moveCreateAgentStep(form, direction) {
-  const currentIndex = createAgentStepIndex(form?.dataset?.currentStep || "runtime");
+  const currentIndex = createAgentStepIndex(form?.dataset?.currentStep || "name");
   if (direction > 0 && !validateCreateAgentStep(form)) return;
   const nextIndex = Math.max(0, Math.min(CREATE_AGENT_STEPS.length - 1, currentIndex + direction));
   setCreateAgentStep(form, CREATE_AGENT_STEPS[nextIndex]);
 }
 
-const EDIT_AGENT_STEPS = ["runtime", "instructions", "skills", "review"];
+const EDIT_AGENT_STEPS = ["name", "instructions", "skills", "review"];
 
 function editAgentStepIndex(step) {
   const index = EDIT_AGENT_STEPS.indexOf(step);
@@ -19785,11 +19751,6 @@ function editAgentStepIndex(step) {
 
 function editAgentFieldValue(form, name) {
   return createAgentFieldValue(form, name);
-}
-
-function editAgentRuntimeType(form, defaults) {
-  const runtimeType = form?.dataset?.runtimeType || "native";
-  return normalizeRuntimeTypeValue(runtimeType, defaults || state.agentDefaults || {});
 }
 
 function setEditAgentRepoFeedback(elementId, kind, message) {
@@ -19826,28 +19787,12 @@ async function refreshEditRepoBranches(kind) {
   }
 }
 
-function editRuntimeTypeLabel(form, defaults) {
-  const runtimeType = editAgentRuntimeType(form, defaults);
-  const runtimeConfig = findRuntimeTypeConfig(defaults, runtimeType);
-  const label = runtimeConfig?.label || runtimeType;
-  return label === runtimeType ? runtimeType : `${label} (${runtimeType})`;
-}
-
-function updateEditRuntimeTypeDisplay(form, defaults) {
-  const displayEl = document.getElementById("edit-runtime-type-display");
-  if (!displayEl) return;
-  displayEl.textContent = editRuntimeTypeLabel(form, defaults || state.agentDefaults || {});
-}
-
 function renderEditAgentReview(form, defaults) {
   const reviewEl = document.getElementById("edit-agent-review");
   if (!reviewEl) return;
-  const runtimeType = editAgentRuntimeType(form, defaults);
-  const runtimeConfig = findRuntimeTypeConfig(defaults, runtimeType);
   const rows = [
     [t("Assistant Name"), editAgentFieldValue(form, "name") || t("Untitled")],
-    [t("Runtime Type"), editRuntimeTypeLabel(form, defaults)],
-    [t("Runtime Image"), runtimeImagePreview(runtimeConfig) || t("Configured default")],
+    [t("Runtime Image"), runtimeImagePreview(defaults) || t("Configured default")],
     [t("Instructions Repository"), editAgentFieldValue(form, "agent_settings_repo_url") || t("Configured default")],
     [t("Instructions Branch"), editAgentFieldValue(form, "agent_settings_branch") || t("Configured default")],
     [t("Skill Repository"), editAgentFieldValue(form, "skill_repo_url") || t("Configured default")],
@@ -19879,7 +19824,6 @@ function setEditAgentStep(form, step) {
       indicator.removeAttribute("aria-current");
     }
   });
-  updateEditRuntimeTypeDisplay(form, state.agentDefaults || {});
   const actions = form.querySelector(".edit-agent-wizard-actions");
   actions?.classList.toggle("is-review", normalizedStep === "review");
   const backButton = form.querySelector("[data-edit-back]");
@@ -19888,13 +19832,13 @@ function setEditAgentStep(form, step) {
 }
 
 function validateEditAgentStep(form) {
-  const step = form?.dataset?.currentStep || "runtime";
+  const step = form?.dataset?.currentStep || "name";
   const msgEl = document.getElementById("edit-msg");
   if (msgEl) {
     msgEl.textContent = "";
     setModalFeedback(msgEl, "", "");
   }
-  if (step === "runtime") {
+  if (step === "name") {
     const nameInput = form?.elements?.["name"];
     if (nameInput && !nameInput.checkValidity()) {
       nameInput.reportValidity();
@@ -19905,116 +19849,18 @@ function validateEditAgentStep(form) {
 }
 
 function moveEditAgentStep(form, direction) {
-  const currentIndex = editAgentStepIndex(form?.dataset?.currentStep || "runtime");
+  const currentIndex = editAgentStepIndex(form?.dataset?.currentStep || "name");
   if (direction > 0 && !validateEditAgentStep(form)) return;
   const nextIndex = Math.max(0, Math.min(EDIT_AGENT_STEPS.length - 1, currentIndex + direction));
   setEditAgentStep(form, EDIT_AGENT_STEPS[nextIndex]);
 }
 
-function getRuntimeTypes(defaults) {
-  const runtimeTypes = Array.isArray(defaults?.runtime_types) ? defaults.runtime_types : [];
-  if (runtimeTypes.length) return runtimeTypes;
-  return [{ value: "native", label: t("EFP Native Runtime"), image_repo: defaults?.image_repo || "", image_tag: defaults?.image_tag || "latest", default_mount_path: defaults?.mount_path || "/workspace" }];
-}
-
-function normalizeRuntimeTypeValue(value, defaults) {
-  const raw = String(value || "").trim().toLowerCase();
-  const runtimeTypes = getRuntimeTypes(defaults);
-  if (runtimeTypes.some((item) => String(item?.value || "").trim().toLowerCase() === raw)) return raw;
-  const fallback = String(defaults?.default_runtime_type || "native").trim().toLowerCase() || "native";
-  if (runtimeTypes.some((item) => String(item?.value || "").trim().toLowerCase() === fallback)) return fallback;
-  return String(runtimeTypes[0]?.value || "native").trim().toLowerCase() || "native";
-}
-
-function findRuntimeTypeConfig(defaults, runtimeType) {
-  const normalized = normalizeRuntimeTypeValue(runtimeType, defaults);
-  return getRuntimeTypes(defaults).find((item) => String(item?.value || "").trim().toLowerCase() === normalized) || getRuntimeTypes(defaults)[0] || null;
-}
-
-function runtimeImagePreview(config) {
-  const repo = String(config?.image_repo || "").trim();
-  const tag = String(config?.image_tag || "latest").trim() || "latest";
+// The image a new assistant starts from (image_repo / image_tag of
+// /api/agents/defaults), as the wizards' Review step names it.
+function runtimeImagePreview(defaults) {
+  const repo = String(defaults?.image_repo || "").trim();
+  const tag = String(defaults?.image_tag || "latest").trim() || "latest";
   return repo ? `${repo}:${tag}` : "";
-}
-
-function getCreateRuntimeTypes(defaults) {
-  // Only the engines this Portal offers for new assistants (ENABLED_RUNTIME_TYPES).
-  // The full matrix stays in getRuntimeTypes so an existing assistant on an
-  // engine that is no longer offered still displays its real engine.
-  const runtimeTypes = getRuntimeTypes(defaults);
-  const enabled = runtimeTypes.filter((item) => item?.enabled !== false);
-  return enabled.length ? enabled : runtimeTypes;
-}
-
-function getCreateDefaultRuntimeType(defaults) {
-  const preferred = normalizeRuntimeTypeValue(defaults?.default_runtime_type || "native", defaults);
-  const createTypes = getCreateRuntimeTypes(defaults);
-  if (createTypes.some((item) => String(item?.value || "").trim().toLowerCase() === preferred)) return preferred;
-  return String(createTypes[0]?.value || "native").trim().toLowerCase() || "native";
-}
-
-function runtimeTypeDescription(item) {
-  const value = String(item?.value || "").trim().toLowerCase();
-  if (value === "opencode") return t("Use the opencode runtime adapter.");
-  if (value === "native") return t("Use the native EFP Python runtime.");
-  return t("Use this runtime for the assistant.");
-}
-
-function populateRuntimeTypeSelect(selectEl, defaults, selectedValue = "") {
-  if (!selectEl) return;
-  const runtimeTypes = getRuntimeTypes(defaults);
-  const selected = normalizeRuntimeTypeValue(selectedValue || defaults?.default_runtime_type || "native", defaults);
-  selectEl.innerHTML = runtimeTypes.map((item) => {
-    const value = String(item.value || "").trim();
-    const label = item.label || value;
-    const selectedAttr = value === selected ? " selected" : "";
-    return `<option value="${escapeHtmlAttr(value)}"${selectedAttr}>${safe(label)}</option>`;
-  }).join("");
-  selectEl.value = selected;
-}
-
-function populateRuntimeTypeRadioGroup(groupEl, defaults, selectedValue = "") {
-  if (!groupEl) return;
-  const runtimeTypes = getCreateRuntimeTypes(defaults);
-  const selected = normalizeRuntimeTypeValue(selectedValue || getCreateDefaultRuntimeType(defaults), defaults);
-  groupEl.innerHTML = runtimeTypes.map((item) => {
-    const value = String(item.value || "").trim();
-    const label = item.label || value;
-    const checkedAttr = value === selected ? " checked" : "";
-    const image = runtimeImagePreview(item);
-    const mountPath = item.default_mount_path || "";
-    const meta = image
-      ? `${t("Default image: {image}", { image })}${mountPath ? ` · ${t("Mount: {path}", { path: mountPath })}` : ""}`
-      : runtimeTypeDescription(item);
-
-    return `
-      <label class="runtime-type-radio-option">
-        <input
-          class="runtime-type-radio-input"
-          type="radio"
-          name="runtime_type"
-          value="${escapeHtmlAttr(value)}"${checkedAttr}
-        />
-        <span class="runtime-type-radio-card">
-          <span class="runtime-type-radio-control" aria-hidden="true"></span>
-          <span class="runtime-type-radio-copy">
-            <span class="runtime-type-radio-title">${safe(label)}</span>
-            <span class="runtime-type-radio-description">${safe(meta)}</span>
-          </span>
-        </span>
-      </label>
-    `;
-  }).join("");
-}
-
-function updateCreateRuntimeTypeHint(form, defaults) {
-  const runtimeTypeControl = form?.elements?.["runtime_type"];
-  const hintEl = document.getElementById("create-runtime-type-hint");
-  const runtimeTypeValue = runtimeTypeControl?.value || getCreateDefaultRuntimeType(defaults);
-  const config = findRuntimeTypeConfig(defaults, runtimeTypeValue);
-  const image = runtimeImagePreview(config);
-  const mountPath = config?.default_mount_path || defaults?.mount_path || "";
-  if (hintEl) hintEl.textContent = image ? `${t("Default image: {image}", { image })}${mountPath ? ` · ${t("Mount: {path}", { path: mountPath })}` : ""}` : "";
 }
 
 function applyCreateAgentDefaults(form, defaults) {
@@ -20043,10 +19889,7 @@ function applyCreateAgentDefaults(form, defaults) {
     branchInput.defaultValue = branchDefault;
     populateBranchSelect("create-skill-branch-select", [], branchDefault, branchDefault);
   }
-  const runtimeTypeGroup = document.getElementById("create-runtime-type-select");
-  populateRuntimeTypeRadioGroup(runtimeTypeGroup, defaults, getCreateDefaultRuntimeType(defaults));
-  updateCreateRuntimeTypeHint(form, defaults);
-  setCreateAgentStep(form, "runtime");
+  setCreateAgentStep(form, "name");
 }
 
 // ===== connectors (Connectors menu) =====
@@ -21805,8 +21648,6 @@ async function openEditDialog(agent) {
   if (form && form.elements) {
     if (form.elements["id"]) form.elements["id"].value = agent.id ?? "";
     if (form.elements["name"]) form.elements["name"].value = agent.name || "";
-    form.dataset.runtimeType = normalizeRuntimeTypeValue(agent.runtime_type || state.agentDefaults?.default_runtime_type || "native", state.agentDefaults || {});
-    updateEditRuntimeTypeDisplay(form, state.agentDefaults || {});
     if (form.elements["agent_settings_repo_url"]) form.elements["agent_settings_repo_url"].value = agent.agent_settings_repo_url || "";
     if (form.elements["agent_settings_branch"]) {
       populateBranchSelect(
@@ -21825,7 +21666,7 @@ async function openEditDialog(agent) {
         state.agentDefaults?.default_skill_branch || "",
       );
     }
-    setEditAgentStep(form, "runtime");
+    setEditAgentStep(form, "name");
   }
 
   // Show the modal
@@ -22061,7 +21902,7 @@ function truncateDomFromUserArticle(userArticle) {
 
 function getRuntimeMutationErrorMessage(response, result, fallbackMessage = t("Failed to update message")) {
   const error = String(result?.detail || result?.error || "").trim();
-  if (response?.status === 501 || error === "unsupported_by_opencode_adapter_mvp") {
+  if (response?.status === 501) {
     return t("This runtime does not support retry/edit yet. Please refresh the session after the runtime is upgraded, or start a new chat.");
   }
   // A Portal error arrives in English (its detail is marked with N_()); the
@@ -22079,7 +21920,6 @@ function getRuntimeMessageId(message = {}) {
     || message?.message_id
     || message?.messageId
     || message?.metadata?.runtime_message_id
-    || message?.metadata?.opencode_message_id
     || ""
   );
 }
@@ -23728,9 +23568,6 @@ function bindEvents() {
   });
 
   document.getElementById("create-form")?.addEventListener("change", (event) => {
-    if (event.target?.name === "runtime_type") {
-      updateCreateRuntimeTypeHint(event.currentTarget, state.agentDefaults || {});
-    }
     if (event.currentTarget?.dataset?.currentStep === "review") {
       renderCreateAgentReview(event.currentTarget, state.agentDefaults || {});
     }
@@ -23768,7 +23605,6 @@ function bindEvents() {
     const agentSettingsBranch = (formData.get("agent_settings_branch") || "").toString().trim();
     const repoUrl = (formData.get("skill_repo_url") || "").toString().trim();
     const branch = (formData.get("skill_branch") || "").toString().trim();
-    const runtimeType = normalizeRuntimeTypeValue(formData.get("runtime_type"), state.agentDefaults || {});
 
     const msgEl = document.getElementById("create-msg");
 
@@ -23778,12 +23614,9 @@ function bindEvents() {
       if (!defaults.disk_size_gi) {
         throw new Error(t("Invalid defaults configuration"));
       }
-      const runtimeConfig = findRuntimeTypeConfig(defaults, runtimeType);
-
       // Use form values if provided, or null to let backend apply configured defaults.
       const data = {
         name: name,
-        runtime_type: runtimeType,
         agent_settings_repo_url: agentSettingsRepoUrl || null,
         agent_settings_branch: agentSettingsBranch || null,
         skill_repo_url: repoUrl || null,
@@ -23791,7 +23624,7 @@ function bindEvents() {
         disk_size_gi: defaults.disk_size_gi,
         cpu: defaults.cpu,
         memory: defaults.memory,
-        mount_path: runtimeConfig?.default_mount_path || defaults.mount_path,
+        mount_path: defaults.mount_path,
       };
 
       msgEl.textContent = t("Creating...");
@@ -24276,17 +24109,8 @@ function initFilePanelPreview() {
 
 
 // ===== System Prompt Configuration =====
-function getAgentRuntimeType(agent) {
-  if (!agent) return 'native';
-  var value = agent.runtime_type || agent.runtimeType || agent.runtime;
-  if (typeof value !== 'string') return 'native';
-  value = value.trim();
-  return value || 'native';
-}
-
 function getSystemPromptUiModel(agent, config) {
   config = config || {};
-  var runtimeType = String(config.runtime_type || getAgentRuntimeType(agent) || 'native');
   var configUi = config.ui && typeof config.ui === 'object' ? config.ui : {};
   var rawSections = Array.isArray(config.sections) ? config.sections : (Array.isArray(configUi.sections) ? configUi.sections : []);
   var sections = [];
@@ -24317,7 +24141,6 @@ function getSystemPromptUiModel(agent, config) {
   }
 
   return {
-    runtimeType: runtimeType,
     title: typeof configUi.title === 'string' && configUi.title.trim() ? configUi.title.trim() : t("System Prompt"),
     description: typeof configUi.description === 'string' ? configUi.description : '',
     sections: sections,

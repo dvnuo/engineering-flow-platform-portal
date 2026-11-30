@@ -46,7 +46,7 @@
     <div>
       <h5 class="portal-panel-title">{{ t("Assistant types") }}</h5>
       <p class="portal-panel-note">
-        {{ t("The presets members choose from in simple mode. Each one fixes the engine and the behavior and skill branches, so a member only has to pick a type and a name.") }}
+        {{ t("The presets members choose from in simple mode. Each one fixes the behavior and skill branches, so a member only has to pick a type and a name.") }}
       </p>
     </div>
     <span class="portal-panel-subtitle">{{ tn(assistant_types|length, "{n} type", "{n} types") }}</span>
@@ -84,10 +84,6 @@
       <div class="portal-settings-instance-body">
         <div class="portal-kv-grid" data-assistant-type-summary>
           <div class="portal-kv-item">
-            <span class="portal-usage-k">{{ t("Engine") }}</span>
-            <span class="portal-usage-v">{{ assistant_type.runtime_type }}</span>
-          </div>
-          <div class="portal-kv-item">
             <span class="portal-usage-k">{{ t("Behavior pack branch") }}</span>
             <span class="portal-usage-v">{{ assistant_type.agent_settings_branch or t("configured default") }}</span>
           </div>
@@ -122,19 +118,6 @@
                    value="{{ assistant_type.description or '' }}"
                    placeholder="{{ t('Shown under the name on the create card.') }}" />
             <span class="portal-form-hint">{{ t("Keep it to one short sentence: the create card shows only two lines.") }}</span>
-          </label>
-          <label class="portal-form-label">
-            <span class="portal-form-label">{{ t("Engine") }}</span>
-            {# A type already on an engine this Portal no longer offers keeps it
-               selectable; otherwise saving any other field would silently move
-               the type onto the first offered engine. #}
-            {% set engine_options = runtime_types if assistant_type.runtime_type in runtime_types else runtime_types + [assistant_type.runtime_type] %}
-            <select name="runtime_type" class="portal-form-select">
-              {% for value in engine_options %}
-              <option value="{{ value }}" {{ "selected" if value == assistant_type.runtime_type else "" }}>{{ t("{engine} (not enabled)", engine=value) if value not in runtime_types else value }}</option>
-              {% endfor %}
-            </select>
-            <span class="portal-form-hint">{{ t("Fixed on an assistant once it is created.") }}</span>
           </label>
           <div class="grid grid-cols-2 gap-3">
             {{ branch_field(t("Behavior pack branch"), "agent_settings_branch", assistant_type.agent_settings_branch,
@@ -195,14 +178,6 @@
         <input type="text" name="description" class="portal-form-input" maxlength="80"
                placeholder="{{ t('Requirements, tickets, and documentation.') }}" />
         <span class="portal-form-hint">{{ t("Keep it to one short sentence: the create card shows only two lines.") }}</span>
-      </label>
-      <label class="portal-form-label">
-        <span class="portal-form-label">{{ t("Engine") }}</span>
-        <select name="runtime_type" class="portal-form-select">
-          {% for value in runtime_types %}
-          <option value="{{ value }}" {{ "selected" if value == "native" else "" }}>{{ value }}</option>
-          {% endfor %}
-        </select>
       </label>
       <div class="grid grid-cols-2 gap-3">
         {{ branch_field(t("Behavior pack branch"), "agent_settings_branch", "",

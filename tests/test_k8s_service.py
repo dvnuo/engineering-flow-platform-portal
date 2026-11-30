@@ -26,12 +26,6 @@ class K8sServiceNoopTest(unittest.TestCase):
                 "default_skill_branch",
                 "default_skill_repo_subdir",
                 "default_skill_asset_version",
-                "default_opencode_permission_mode",
-                "default_opencode_allow_bash_all",
-                "opencode_workspace_repos_dir",
-                "opencode_git_checkout_timeout_seconds",
-                "opencode_task_completion_timeout_seconds",
-                "opencode_chat_submit_timeout_seconds",
             )
         }
         self.service.settings.default_agent_settings_repo_url = ""
@@ -42,12 +36,6 @@ class K8sServiceNoopTest(unittest.TestCase):
         self.service.settings.default_skill_branch = "master"
         self.service.settings.default_skill_repo_subdir = ""
         self.service.settings.default_skill_asset_version = ""
-        self.service.settings.default_opencode_permission_mode = "workspace_full_access"
-        self.service.settings.default_opencode_allow_bash_all = True
-        self.service.settings.opencode_workspace_repos_dir = "/workspace/repos"
-        self.service.settings.opencode_git_checkout_timeout_seconds = 120
-        self.service.settings.opencode_task_completion_timeout_seconds = 3600
-        self.service.settings.opencode_chat_submit_timeout_seconds = 900
 
     def tearDown(self):
         for name, value in self._settings_snapshot.items():
@@ -172,7 +160,6 @@ class K8sServiceNoopTest(unittest.TestCase):
         agent = SimpleNamespace(
             id="a1",
             owner_user_id=1,
-            runtime_type="native",
             deployment_name="agent-a1",
             namespace="efp-agents",
             image="ghcr.io/acme/runtime:v1",
@@ -200,7 +187,6 @@ class K8sServiceNoopTest(unittest.TestCase):
         agent = SimpleNamespace(
             id="a1",
             owner_user_id=1,
-            runtime_type="native",
             deployment_name="agent-a1",
             namespace="efp-agents",
             image="ghcr.io/acme/runtime:v1",
@@ -558,8 +544,8 @@ class K8sServiceNoopTest(unittest.TestCase):
             result, _target = self._run_skill_clone_command(Path(tmp), _build)
             self.assertEqual(result.returncode, 36)
 
-    def test_native_skill_clone_uses_full_package_command_and_mounts_app_skills(self):
-        agent = SimpleNamespace(id="a1", owner_user_id=1, runtime_type="native", mount_path="/root/.efp", skill_repo_url="https://example.com/skills.git", skill_branch="main")
+    def test_skill_clone_uses_full_package_command_and_mounts_app_skills(self):
+        agent = SimpleNamespace(id="a1", owner_user_id=1, mount_path="/root/.efp", skill_repo_url="https://example.com/skills.git", skill_branch="main")
         inits, mounts = self.service._build_code_and_skill_init_containers_and_mounts(agent)
         init_names = {c.name for c in inits}
         self.assertIn("skills-git-clone", init_names)
@@ -574,7 +560,7 @@ class K8sServiceNoopTest(unittest.TestCase):
         self.assertIn("SKILL.md", command)
 
     def test_single_runtime_skill_clone_uses_full_package_command_and_mounts_app_skills(self):
-        agent = SimpleNamespace(id="a1", owner_user_id=1, runtime_type="native", mount_path="/workspace", skill_repo_url="https://example.com/skills.git", skill_branch="main")
+        agent = SimpleNamespace(id="a1", owner_user_id=1, mount_path="/workspace", skill_repo_url="https://example.com/skills.git", skill_branch="main")
         inits, mounts = self.service._build_code_and_skill_init_containers_and_mounts(agent)
         init_names = {c.name for c in inits}
         self.assertIn("skills-git-clone", init_names)
@@ -592,7 +578,6 @@ class K8sServiceNoopTest(unittest.TestCase):
         agent = SimpleNamespace(
             id="a1",
             owner_user_id=1,
-            runtime_type="native",
             mount_path="/workspace",
             agent_settings_repo_url="https://example.com/agents.git",
             agent_settings_branch="main",
@@ -625,28 +610,9 @@ class K8sServiceNoopTest(unittest.TestCase):
         self.assertIn('cp -a "${SOURCE_DIR}/instructions"/. "/workspace/.efp/instructions"/', command)
         self.assertNotIn("https://example.com/agents.git", command)
 
-    def test_opencode_agent_settings_init_container_uses_workspace_mount(self):
-        agent = SimpleNamespace(
-            id="a1",
-            owner_user_id=1,
-            runtime_type="opencode",
-            mount_path="/workspace",
-            agent_settings_repo_url="https://example.com/agents.git",
-            agent_settings_branch="main",
-            skill_repo_url=None,
-            skill_branch="main",
-        )
-        inits, mounts = self.service._build_code_and_skill_init_containers_and_mounts(agent)
-        init_names = {c.name for c in inits}
-        mount_map = {m.mount_path: m.sub_path for m in mounts}
-
-        self.assertIn("opencode-persistent-dirs-init", init_names)
-        self.assertIn("agent-settings-git-clone", init_names)
-        self.assertEqual(mount_map["/workspace"], "efp-agents/a1/data")
-
     def test_agent_settings_repo_subdir_rejects_parent_path(self):
         self.service.settings.default_agent_settings_repo_subdir = "../profiles"
-        agent = SimpleNamespace(id="a1", owner_user_id=1, runtime_type="native")
+        agent = SimpleNamespace(id="a1", owner_user_id=1)
         with self.assertRaises(ValueError):
             self.service._agent_settings_repo_subdir(agent)
 
@@ -655,7 +621,6 @@ class K8sServiceNoopTest(unittest.TestCase):
         agent = SimpleNamespace(
             id="a1",
             owner_user_id=1,
-            runtime_type="native",
             agent_settings_repo_url="https://example.com/agents.git",
             agent_settings_branch="main",
         )
@@ -664,7 +629,7 @@ class K8sServiceNoopTest(unittest.TestCase):
 
     def test_default_skill_repo_subdir_passed_to_skill_clone_env(self):
         self.service.settings.default_skill_repo_subdir = "skills"
-        agent = SimpleNamespace(id="a1", owner_user_id=1, runtime_type="native", mount_path="/workspace", skill_repo_url="https://example.com/skills.git", skill_branch="main")
+        agent = SimpleNamespace(id="a1", owner_user_id=1, mount_path="/workspace", skill_repo_url="https://example.com/skills.git", skill_branch="main")
         inits, _ = self.service._build_code_and_skill_init_containers_and_mounts(agent)
         skill_init = self._find_init_container(inits, "skills-git-clone")
         env_map = {e.name: getattr(e, "value", None) for e in skill_init.env}
@@ -672,18 +637,18 @@ class K8sServiceNoopTest(unittest.TestCase):
 
     def test_skill_repo_subdir_rejects_parent_path(self):
         self.service.settings.default_skill_repo_subdir = "../skills"
-        agent = SimpleNamespace(id="a1", owner_user_id=1, runtime_type="native")
+        agent = SimpleNamespace(id="a1", owner_user_id=1)
         with self.assertRaises(ValueError):
             self.service._skill_repo_subdir(agent)
 
     def test_skill_repo_subdir_strips_slashes(self):
         self.service.settings.default_skill_repo_subdir = "/packages/skills/"
-        agent = SimpleNamespace(id="a1", owner_user_id=1, runtime_type="native")
+        agent = SimpleNamespace(id="a1", owner_user_id=1)
         self.assertEqual(self.service._skill_repo_subdir(agent), "packages/skills")
 
     def test_skill_asset_version_annotation_forces_rollout(self):
         self.service.settings.default_skill_asset_version = "sha-abc123"
-        agent = SimpleNamespace(id="a1", owner_user_id=1, runtime_type="native", skill_repo_url="https://example.com/skills.git", skill_branch="main")
+        agent = SimpleNamespace(id="a1", owner_user_id=1, skill_repo_url="https://example.com/skills.git", skill_branch="main")
         self.assertEqual(self.service._agent_metadata_annotations(agent)["efp/skill-asset-version"], "sha-abc123")
         self.assertEqual(self.service._agent_patch_annotations(agent)["efp/skill-asset-version"], "sha-abc123")
 
@@ -692,7 +657,6 @@ class K8sServiceNoopTest(unittest.TestCase):
         agent = SimpleNamespace(
             id="a1",
             owner_user_id=1,
-            runtime_type="native",
             skill_repo_url="https://example.com/skills.git",
             skill_branch="main",
             skill_asset_version="agent-skill-save-test",
@@ -709,14 +673,14 @@ class K8sServiceNoopTest(unittest.TestCase):
 
     def test_skill_subdir_annotation_forces_rollout(self):
         self.service.settings.default_skill_repo_subdir = "skills"
-        agent = SimpleNamespace(id="a1", owner_user_id=1, runtime_type="native", skill_repo_url="https://example.com/skills.git", skill_branch="main")
+        agent = SimpleNamespace(id="a1", owner_user_id=1, skill_repo_url="https://example.com/skills.git", skill_branch="main")
         self.assertEqual(self.service._agent_metadata_annotations(agent)["efp/skill-git-subdir"], "skills")
         self.assertEqual(self.service._agent_patch_annotations(agent)["efp/skill-git-subdir"], "skills")
 
     def test_annotations_do_not_include_git_token_or_secret(self):
         self.service.settings.default_skill_asset_version = "sha-abc123"
         self.service.settings.default_skill_repo_subdir = "skills"
-        agent = SimpleNamespace(id="a1", owner_user_id=1, runtime_type="native", skill_repo_url="https://example.com/skills.git", skill_branch="main")
+        agent = SimpleNamespace(id="a1", owner_user_id=1, skill_repo_url="https://example.com/skills.git", skill_branch="main")
         annotations = self.service._agent_metadata_annotations(agent)
         for key, value in annotations.items():
             self.assertNotIn("GIT_TOKEN", key)
@@ -738,42 +702,45 @@ class K8sServiceNoopTest(unittest.TestCase):
         self.assertNotIn("main", command)
 
     def test_runtime_source_overlay_init_container_and_mounts_are_removed(self):
-        agent = SimpleNamespace(id="a1", owner_user_id=1, runtime_type="native", mount_path="/root/.efp", skill_repo_url=None, skill_branch="main")
+        agent = SimpleNamespace(id="a1", owner_user_id=1, mount_path="/root/.efp", skill_repo_url=None, skill_branch="main")
         inits, mounts = self.service._build_code_and_skill_init_containers_and_mounts(agent)
         self.assertNotIn("runtime-git-clone", {c.name for c in inits})
         self.assertNotIn("/app/src", {m.mount_path for m in mounts})
         self.assertNotIn("/app/.git", {m.mount_path for m in mounts})
 
     def test_single_runtime_env_excludes_tools_contract(self):
-        agent = SimpleNamespace(id="a1", runtime_type="native", mount_path="/workspace")
+        agent = SimpleNamespace(id="a1", mount_path="/workspace")
         env = self.service._build_agent_container_env(agent)
         env_map = {e.name: getattr(e, 'value', None) for e in env}
         self.assertNotIn("EFP_TOOLS_DIR", env_map)
-        self.assertNotIn("OPENCODE_TOOLS_DIR", env_map)
         self.assertNotIn("EFP_TOOLS_STRICT_MODE", env_map)
-        self.assertNotIn("EFP_OPENCODE_TOOL_REGISTRY_TIMEOUT_SECONDS", env_map)
-        self.assertNotIn("EFP_OPENCODE_TOOL_REGISTRY_REQUEST_TIMEOUT_SECONDS", env_map)
+        self.assertEqual([name for name in env_map if "TOOL_REGISTRY" in name], [])
         self.assertIn("EFP_SKILLS_DIR", env_map)
 
-    def test_native_env_persists_runtime_sessions_under_workspace_mount(self):
-        agent = SimpleNamespace(id="a1", runtime_type="native", mount_path="/workspace")
+    def test_env_persists_runtime_sessions_under_workspace_mount(self):
+        agent = SimpleNamespace(id="a1", mount_path="/workspace")
         env = self.service._build_agent_container_env(agent)
         env_map = {e.name: getattr(e, 'value', None) for e in env}
 
-        self.assertEqual(env_map["PORTAL_RUNTIME_TYPE"], "native")
-        self.assertEqual(env_map["EFP_RUNTIME_TYPE"], "native")
+        # One runtime: the pod is not told which one it is, and gets none of
+        # the retired adapter's wiring.
+        self.assertNotIn("PORTAL_RUNTIME_TYPE", env_map)
+        self.assertNotIn("EFP_RUNTIME_TYPE", env_map)
+        self.assertEqual([name for name in env_map if "OPENCODE" in name or "ADAPTER" in name], [])
+        self.assertNotIn("EFP_WORKSPACE_REPOS_DIR", env_map)
+        self.assertNotIn("EFP_GIT_CHECKOUT_TIMEOUT_SECONDS", env_map)
         self.assertEqual(env_map["EFP_WORKSPACE_DIR"], "/workspace")
         self.assertEqual(env_map["EFP_CONFIG"], "/root/.efp/config.yaml")
         self.assertEqual(env_map["MOBILE_AUTO_STATE_DIR"], "/workspace/.efp/mobile-auto/runs")
         self.assertEqual(env_map["MOBILE_AUTO_ARTIFACTS_DIR"], "/workspace/.efp/mobile-auto/artifacts")
         self.assertEqual(env_map["BROWSERSTACK_LOCAL_BINARY"], "/usr/local/bin/BrowserStackLocal")
         self.assertEqual(env_map["EFP_RUNTIME_SESSION_ROOT"], "/workspace/.efp/runtime")
-        # Native derives credential/config paths from $HOME too, so it must be
-        # pinned to /root just like opencode (not left to the runtime default).
+        # The runtime derives credential/config paths from $HOME, so it is
+        # pinned to /root (not left to the container runtime's default).
         self.assertEqual(env_map["HOME"], "/root")
 
-    def test_native_session_root_follows_custom_workspace_mount(self):
-        agent = SimpleNamespace(id="a1", runtime_type="native", mount_path="/custom/workspace")
+    def test_session_root_follows_custom_workspace_mount(self):
+        agent = SimpleNamespace(id="a1", mount_path="/custom/workspace")
         env = self.service._build_agent_container_env(agent)
         env_map = {e.name: getattr(e, 'value', None) for e in env}
 
@@ -785,18 +752,15 @@ class K8sServiceNoopTest(unittest.TestCase):
         self.assertEqual(env_map["MOBILE_AUTO_STATE_DIR"], "/custom/workspace/.efp/mobile-auto/runs")
         self.assertEqual(env_map["MOBILE_AUTO_ARTIFACTS_DIR"], "/custom/workspace/.efp/mobile-auto/artifacts")
 
-    def test_efp_config_stays_outside_workspace_for_both_runtimes(self):
+    def test_efp_config_stays_outside_workspace(self):
         # Regression: the EFP config (plaintext CLI secrets) must live outside
         # the workspace so it is neither agent-writable nor browsable via the
         # server-files panel; it is re-projected on every pod start.
-        for runtime_type in ("native", "opencode"):
-            agent = SimpleNamespace(
-                id="a1", runtime_type=runtime_type, mount_path="/custom/workspace", name="A"
-            )
-            env = self.service._build_agent_container_env(agent)
-            env_map = {e.name: getattr(e, "value", None) for e in env}
-            self.assertEqual(env_map["EFP_CONFIG"], "/root/.efp/config.yaml")
-            self.assertNotIn("/workspace", env_map["EFP_CONFIG"])
+        agent = SimpleNamespace(id="a1", mount_path="/custom/workspace", name="A")
+        env = self.service._build_agent_container_env(agent)
+        env_map = {e.name: getattr(e, "value", None) for e in env}
+        self.assertEqual(env_map["EFP_CONFIG"], "/root/.efp/config.yaml")
+        self.assertNotIn("/workspace", env_map["EFP_CONFIG"])
 
     def test_agent_container_resources_apply_cpu_and_memory_limits(self):
         agent = SimpleNamespace(id="a1", cpu="250m", memory="512Mi")
@@ -832,7 +796,7 @@ class K8sServiceNoopTest(unittest.TestCase):
             s.default_agent_cpu_limit, s.default_agent_memory_limit = original
 
     def test_single_runtime_env_excludes_old_timeout_contract(self):
-        agent = SimpleNamespace(id="a1", runtime_type="native", mount_path="/workspace")
+        agent = SimpleNamespace(id="a1", mount_path="/workspace")
         env = self.service._build_agent_container_env(agent)
         env_map = {e.name: getattr(e, 'value', None) for e in env}
 
@@ -840,65 +804,11 @@ class K8sServiceNoopTest(unittest.TestCase):
         self.assertNotIn("EFP_CHAT_SUBMIT_TIMEOUT_SECONDS", env_map)
         self.assertNotIn("EFP_CHAT_COMPLETION_TIMEOUT_SECONDS", env_map)
 
-    def test_opencode_runtime_type_normalizes_agent_value(self):
-        agent = SimpleNamespace(id="a1", runtime_type=" opencode ")
-        self.assertEqual(self.service._runtime_type(agent), "opencode")
-
-    def test_opencode_env_restores_adapter_contract(self):
-        agent = SimpleNamespace(id="a1", runtime_type="opencode", mount_path="/workspace", name="Agent One")
-        env = self.service._build_agent_container_env(agent)
-        env_map = {e.name: getattr(e, 'value', None) for e in env}
-
-        self.assertEqual(env_map["PORTAL_RUNTIME_TYPE"], "opencode")
-        self.assertEqual(env_map["EFP_RUNTIME_TYPE"], "opencode")
-        self.assertEqual(env_map["EFP_WORKSPACE_DIR"], "/workspace")
-        self.assertEqual(env_map["EFP_CONFIG"], "/root/.efp/config.yaml")
-        self.assertEqual(env_map["MOBILE_AUTO_STATE_DIR"], "/workspace/.efp/mobile-auto/runs")
-        self.assertEqual(env_map["MOBILE_AUTO_ARTIFACTS_DIR"], "/workspace/.efp/mobile-auto/artifacts")
-        self.assertEqual(env_map["BROWSERSTACK_LOCAL_BINARY"], "/usr/local/bin/BrowserStackLocal")
-        self.assertNotIn("EFP_REQUIRE_PORTAL_RUNTIME_CONTEXT", env_map)
-        self.assertEqual(env_map["HOME"], "/root")
-        self.assertEqual(env_map["OPENCODE_DATA_DIR"], "/root/.local/share/opencode")
-        self.assertEqual(env_map["EFP_ADAPTER_STATE_DIR"], "/root/.local/share/efp-compat")
-        self.assertEqual(env_map["OPENCODE_WORKSPACE"], "/workspace")
-        self.assertEqual(env_map["EFP_WORKSPACE_REPOS_DIR"], "/workspace/repos")
-        self.assertEqual(env_map["EFP_GIT_CHECKOUT_TIMEOUT_SECONDS"], "120")
-        self.assertEqual(env_map["EFP_TASK_COMPLETION_TIMEOUT_SECONDS"], "3600")
-        self.assertEqual(env_map["EFP_CHAT_SUBMIT_TIMEOUT_SECONDS"], "900")
-        # Chat completion shares the task completion budget so long chatbox
-        # runs are not cut to "incomplete" at the shorter submit timeout.
-        self.assertEqual(env_map["EFP_CHAT_COMPLETION_TIMEOUT_SECONDS"], "3600")
-        self.assertEqual(env_map["OPENCODE_CONFIG"], "/workspace/.opencode/opencode.json")
-        self.assertEqual(env_map["EFP_OPENCODE_URL"], "http://127.0.0.1:4096")
-        self.assertEqual(env_map["EFP_OPENCODE_PERMISSION_MODE"], "workspace_full_access")
-        self.assertEqual(env_map["EFP_OPENCODE_ALLOW_BASH_ALL"], "true")
-        self.assertNotIn("EFP_RUNTIME_SESSION_ROOT", env_map)
-
-    def test_opencode_mounts_workspace_state_adapter_and_skills_assets(self):
-        agent = SimpleNamespace(id="a1", owner_user_id=1, runtime_type="opencode", mount_path="/workspace", skill_repo_url="https://example.com/skills.git", skill_branch="main")
-        inits, mounts = self.service._build_code_and_skill_init_containers_and_mounts(agent)
-        init_names = {c.name for c in inits}
-        mount_map = {m.mount_path: m.sub_path for m in mounts}
-
-        self.assertIn("opencode-persistent-dirs-init", init_names)
-        self.assertIn("skills-git-clone", init_names)
-        self.assertEqual(mount_map["/workspace"], "efp-agents/a1/data")
-        self.assertEqual(mount_map["/root/.local/share/opencode"], "efp-agents/a1/opencode-state")
-        self.assertEqual(mount_map["/root/.local/share/efp-compat"], "efp-agents/a1/adapter-state")
-        self.assertEqual(mount_map["/app/skills"], "efp-agents/a1/skills-code")
-
-        state_init = self._find_init_container(inits, "opencode-persistent-dirs-init")
-        command = state_init.args[0]
-        self.assertIn('mkdir -p "$AGENT_STATE_ROOT/data/.opencode"', command)
-        self.assertIn('"$AGENT_STATE_ROOT/opencode-state"', command)
-        self.assertIn('"$AGENT_STATE_ROOT/adapter-state"', command)
-        self.assertIn("chown -R 0:0", command)
-
     def _env_by_name(self, env):
         return {e.name: e for e in env}
 
     def test_profile_env_uses_bound_profile_secret_config_key(self):
-        agent = SimpleNamespace(id="a1", runtime_type="native", mount_path="/workspace", runtime_profile_id="rp-123")
+        agent = SimpleNamespace(id="a1", mount_path="/workspace", runtime_profile_id="rp-123")
         env = self._env_by_name(self.service._build_agent_container_env(agent))
 
         config_ref = env["EFP_PROFILE_CONFIG"].value_from.secret_key_ref
@@ -920,17 +830,8 @@ class K8sServiceNoopTest(unittest.TestCase):
         self.assertEqual(config_key_ref.key, "EFP_CONFIG_KEY")
         self.assertTrue(config_key_ref.optional)
 
-    def test_profile_env_opencode_runtime_uses_same_config_key(self):
-        agent = SimpleNamespace(id="a1", runtime_type="opencode", mount_path="/workspace", name="A", runtime_profile_id="rp-9")
-        env = self._env_by_name(self.service._build_agent_container_env(agent))
-
-        config_ref = env["EFP_PROFILE_CONFIG"].value_from.secret_key_ref
-        self.assertEqual(config_ref.name, "efp-profile-rp-9")
-        # Both runtimes read the same runtime-agnostic canonical config.
-        self.assertEqual(config_ref.key, "config.json")
-
     def test_profile_env_unbound_agent_uses_shared_none_secret(self):
-        agent = SimpleNamespace(id="a1", runtime_type="native", mount_path="/workspace", runtime_profile_id=None)
+        agent = SimpleNamespace(id="a1", mount_path="/workspace", runtime_profile_id=None)
         env = self._env_by_name(self.service._build_agent_container_env(agent))
 
         config_ref = env["EFP_PROFILE_CONFIG"].value_from.secret_key_ref
@@ -943,7 +844,6 @@ class K8sServiceNoopTest(unittest.TestCase):
         agent = SimpleNamespace(
             id="a1",
             owner_user_id=1,
-            runtime_type="native",
             deployment_name="agent-a1",
             namespace="efp-agents",
             image="ghcr.io/acme/runtime:v1",
@@ -978,7 +878,6 @@ class K8sServiceNoopTest(unittest.TestCase):
         agent = SimpleNamespace(
             id="a1",
             owner_user_id=1,
-            runtime_type="native",
             deployment_name="agent-a1",
             namespace="efp-agents",
             image="ghcr.io/acme/runtime:v1",
@@ -1032,7 +931,7 @@ class K8sServiceNoopTest(unittest.TestCase):
         )
         self.service.settings.agents_namespace = "efp-agents"
 
-        self.service.upsert_secret("efp-profile-rp-1", {"native.json": "{}", "revision": "1"})
+        self.service.upsert_secret("efp-profile-rp-1", {"config.json": "{}", "revision": "1"})
 
         self.assertEqual(
             calls,
@@ -1057,7 +956,7 @@ class K8sServiceNoopTest(unittest.TestCase):
         self.service.delete_secret("efp-profile-x")
 
     def test_labels_annotations_exclude_tool_git_metadata(self):
-        agent = SimpleNamespace(id="a1", owner_user_id=1, runtime_type="native", skill_repo_url="https://example.com/skills.git", skill_branch="main")
+        agent = SimpleNamespace(id="a1", owner_user_id=1, skill_repo_url="https://example.com/skills.git", skill_branch="main")
         labels = self.service._agent_common_labels(agent)
         anns = self.service._agent_metadata_annotations(agent)
         for k in labels.keys():
@@ -1065,13 +964,16 @@ class K8sServiceNoopTest(unittest.TestCase):
         for k in anns.keys():
             self.assertNotIn("tool-git", k)
 
-    def test_labels_annotations_include_runtime_type_without_runtime_git_metadata(self):
+    def test_labels_annotations_name_no_runtime_type_and_no_runtime_git_metadata(self):
+        # A value left on a row from before the engine choice went is not read.
         agent = SimpleNamespace(id="a1", owner_user_id=1, runtime_type="opencode", skill_repo_url="https://example.com/skills.git", skill_branch="main")
         labels = self.service._agent_common_labels(agent)
         anns = self.service._agent_metadata_annotations(agent)
+        patch_anns = self.service._agent_patch_annotations(agent)
 
-        self.assertEqual(labels["runtime-type"], "opencode")
-        self.assertEqual(anns["efp/runtime-type"], "opencode")
+        self.assertNotIn("runtime-type", labels)
+        self.assertNotIn("efp/runtime-type", anns)
+        self.assertNotIn("efp/runtime-type", patch_anns)
         self.assertFalse(any(k.startswith("runtime-git") for k in labels.keys()))
         self.assertFalse(any(k.startswith("efp/runtime-git") for k in anns.keys()))
 

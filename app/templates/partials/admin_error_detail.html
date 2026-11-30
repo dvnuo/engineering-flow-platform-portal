@@ -16,7 +16,6 @@
     {% for label, value in [
       (t("Member"), event.member),
       (t("Assistant"), event.agent_name or event.agent_id),
-      (t("Runtime"), event.runtime_type),
       (t("Model"), event.model),
       (t("Kind"), event.kind),
       (t("Session"), event.session_id),

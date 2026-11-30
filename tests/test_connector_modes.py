@@ -468,7 +468,7 @@ def test_a_connection_test_in_system_mode_runs_on_the_default(monkeypatch):
         _seed(env, SEED)
         seen = {}
 
-        async def _fake_run_test(target, config, runtime_type="native", **kwargs):
+        async def _fake_run_test(target, config, **kwargs):
             seen["config"] = config
             return True, "ok"
 

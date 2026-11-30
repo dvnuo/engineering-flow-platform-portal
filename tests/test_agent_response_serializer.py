@@ -19,7 +19,6 @@ def test_build_agent_response_applies_effective_skill_defaults(monkeypatch):
         status="running",
         visibility="private",
         image="example/image:latest",
-        runtime_type="native",
         repo_url="https://github.com/acme/runtime.git",
         branch="main",
         agent_settings_repo_url=None,
@@ -42,7 +41,7 @@ def test_build_agent_response_applies_effective_skill_defaults(monkeypatch):
     response = build_agent_response(agent)
     assert response.agent_settings_repo_url is None
     assert response.skill_repo_url is None
-    assert response.runtime_type == "native"
+    assert not hasattr(response, "runtime_type")
     assert response.effective_agent_settings_repo_url == "https://github.com/acme/default-agents.git"
     assert response.effective_agent_settings_branch == "agents-main"
     assert response.effective_agent_settings_subdir == "profiles/default"

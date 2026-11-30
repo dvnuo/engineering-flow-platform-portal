@@ -2,7 +2,7 @@
 
 Both runtimes stamp ``usage`` on the final chat payload and on the stored
 assistant message (tokens, iterations, estimated AI credits, the billing
-tier); the native runner's usage.updated events carry the running total. The
+tier); the runner's usage.updated events carry the running total. The
 chat UI folds that into the ``.message-model`` badge at the top right of the
 bubble: its tooltip lists the model lines, then the cost, and its
 ``data-credits`` feeds the session total. Next to it: a budget-pause notice
@@ -92,7 +92,7 @@ const payload = {json.dumps(FINAL_PAYLOAD)};
 const summary = assistantUsageSummary(payload);
 const attribution = {{ model: "gpt-6-luna", requestedModel: "auto", autoTier: "auto", fallbackReason: "" }};
 const liveEvent = {{ type: "usage.updated", iteration: 7, usage: {{ input_tokens: 500000, cached_input_tokens: 400000, output_tokens: 9000, reasoning_tokens: 6000, estimated_credits: 31.2 }} }};
-const opencodeMessage = {{ info: {{ tokens: {{ input: 1000, output: 200, reasoning: 50, cache: {{ read: 500, write: 100 }} }} }} }};
+const canonicalMessage = {{ info: {{ tokens: {{ input: 1000, output: 200, reasoning: 50, cache: {{ read: 500, write: 100 }} }} }} }};
 const longContext = {{ usage: {{ input_tokens: 300000, output_tokens: 100, estimated_credits: 12, pricing: {{ tier: "long_context" }} }} }};
 const messages = [{{ role: "assistant", content: "a" }}, {{ role: "assistant", content: "b", usage: {{ input_tokens: 10, output_tokens: 2, estimated_credits: 0.5 }} }}, {{ role: "assistant", content: "c" }}];
 const noCredits = {{ usage: {{ input_tokens: 300000, output_tokens: 1000, iterations: 2, estimated_credits: null }} }};
@@ -109,7 +109,7 @@ console.log(JSON.stringify({{
   creditsOnlyHtml: buildAssistantModelBadgeHtml(null, assistantUsageSummary(longContext)),
   longHtml: buildAssistantModelBadgeHtml(attribution, assistantUsageSummary(longContext)),
   nothing: buildAssistantModelBadgeHtml(null, null),
-  opencode: assistantUsageSummary(opencodeMessage),
+  canonical: assistantUsageSummary(canonicalMessage),
   latest: latestAssistantUsageSummary(messages),
   none: assistantUsageSummary({{ response: "no usage here" }}),
   emptyLines: assistantUsageCostLines(null),
@@ -165,11 +165,11 @@ console.log(JSON.stringify({{
     assert 'class="message-model message-model-long-context"' in result["longHtml"]
     assert "Long context tier, 2× price" in result["longHtml"]
     assert 'data-tier="long_context"' in result["longHtml"]
-    # OpenCode's own record: input/output/reasoning plus cache.read.
-    assert result["opencode"]["inputTokens"] == 1000
-    assert result["opencode"]["cachedInputTokens"] == 500
-    assert result["opencode"]["cacheHitRatio"] == 0.5
-    assert result["opencode"]["reasoningTokens"] == 50
+    # A canonical message's info.tokens record: input/output/reasoning plus cache.read.
+    assert result["canonical"]["inputTokens"] == 1000
+    assert result["canonical"]["cachedInputTokens"] == 500
+    assert result["canonical"]["cacheHitRatio"] == 0.5
+    assert result["canonical"]["reasoningTokens"] == 50
     assert result["latest"]["estimatedCredits"] == 0.5
     assert result["none"] is None
     assert result["emptyLines"] == []

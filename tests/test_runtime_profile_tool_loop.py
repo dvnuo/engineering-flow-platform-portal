@@ -59,7 +59,7 @@ def test_runtime_metadata_includes_runtime_profile_and_tool_loop(monkeypatch):
         },
     )
 
-    agent = SimpleNamespace(runtime_profile_id="rp-1", runtime_type="native")
+    agent = SimpleNamespace(runtime_profile_id="rp-1")
     metadata = service.build_runtime_metadata(db=object(), agent=agent)
 
     assert metadata["runtime_profile_id"] == "rp-1"
@@ -167,7 +167,7 @@ def test_runtime_metadata_does_not_infer_github_authorization_from_credentials(r
     db.refresh(profile)
 
     service = RuntimeExecutionContextService()
-    agent = SimpleNamespace(id="agent-1", runtime_profile_id=profile.id, runtime_type="native")
+    agent = SimpleNamespace(id="agent-1", runtime_profile_id=profile.id)
     metadata = service.build_runtime_metadata(db, agent)
 
     assert metadata["runtime_profile_id"] == profile.id

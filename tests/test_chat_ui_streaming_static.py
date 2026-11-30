@@ -25,7 +25,7 @@ def test_native_legacy_chat_streaming_contract_remains_available():
     assert ":4096" not in src
 
 
-def test_chat_submit_uses_native_stream_without_opencode_preflight_or_simple_bypass():
+def test_chat_submit_uses_the_stream_without_preflight_or_simple_bypass():
     src = _src()
     submit_chat = _extract_js_function(src, "submitChatForSelectedAgent")
     submit_stream = _extract_js_function(src, "trySubmitChatStreamForSelectedAgent")
@@ -36,11 +36,9 @@ def test_chat_submit_uses_native_stream_without_opencode_preflight_or_simple_byp
     assert guard_idx < stream_idx < fallback_idx
 
     assert "preflight" + "ActiveRunForSession" not in submit_chat
-    assert "agentUsesThinOpenCodeChat" not in submit_chat
-    assert "agentUsesThinOpenCodeChat" not in submit_stream
 
 
-def test_opencode_long_task_markers_are_removed_from_chat_ui():
+def test_long_task_markers_are_removed_from_chat_ui():
     src = _src()
     forbidden = [
         "chat_run" + "_already_active",
@@ -55,8 +53,6 @@ def test_opencode_long_task_markers_are_removed_from_chat_ui():
         "clearStale" + "ActiveRequest",
         "activeRequest" + "MatchesRequestContext",
         "fallbackRequest" + "ContextForAgent",
-        "markOpenCode" + "ProjectionInactive",
-        "openCode" + "Projection",
         "active_" + "run",
         "chat." + "run.completed",
         "saw" + "RunCompleted",
@@ -84,14 +80,6 @@ def test_opencode_long_task_markers_are_removed_from_chat_ui():
     assert "recoverInflightChatRunForAgent" in src
     assert "reconnectRecoveredChatStreamForAgent" in src
     assert "startChatRun" + "ReconcileLoop" not in src
-
-
-def test_opencode_simple_mount_helpers_are_not_reintroduced():
-    src = _src()
-
-    assert "syncOpenCodeChatRootForAgent" not in src
-    assert "getOpenCodeChatUiMode" not in src
-    assert "agentUsesThinOpenCodeChat" not in src
 
 
 def test_missing_final_native_stream_finishes_as_incomplete_without_reconnect():
@@ -129,7 +117,6 @@ def test_default_chat_state_only_initializes_legacy_native_fields():
         "modelOverride",
     ]
     removed_fields = [
-        "openCode" + "Projection",
         "active" + "Request",
         "currentRequest",
         "backgroundStatus",
@@ -149,7 +136,6 @@ def test_submit_request_context_does_not_reintroduce_long_run_fields():
         "runtimeRequestId",
         "stream" + "Detached",
         "runtimeInactive",
-        "opencodeInactive",
         "active_" + "run",
         "activeRun",
         "staleReason",

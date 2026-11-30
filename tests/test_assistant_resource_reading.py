@@ -514,7 +514,7 @@ def test_shell_tool_overrides_reach_the_pod_only_when_an_operator_sets_them(monk
     service.enabled = False
     settings = service.settings
     original = (settings.shell_memory_guard_percent, settings.shell_capture_max_bytes)
-    agent = SimpleNamespace(id="a1", runtime_type="native", mount_path="/workspace")
+    agent = SimpleNamespace(id="a1", mount_path="/workspace")
     try:
         settings.shell_memory_guard_percent = ""
         settings.shell_capture_max_bytes = ""

@@ -178,7 +178,7 @@ def test_project_renders_a_text_only_table_block_as_markdown():
     assert blocks[1]["type"] == "table"
 
 
-def test_project_opencode_canonical_messages_text_parts_only():
+def test_project_canonical_messages_text_parts_only():
     payload = {
         "messages": [{"role": "user", "content": "legacy copy, ignored when canonical exists"}],
         "canonical_messages": [

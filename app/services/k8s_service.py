@@ -8,14 +8,12 @@ from urllib.parse import urlparse
 from uuid import uuid4
 
 from app.config import get_settings
-from app.contracts.runtime_type import InvalidRuntimeType, normalize_runtime_type
 from app.redaction import sanitize_exception_message
 from app.services.agent_trust import TRUST_TOKEN_ENV, agent_trust_token
 from app.utils.git_urls import normalize_git_repo_url
 from app.utils.k8s_quantity import cpu_millicores, format_cpu, format_memory, memory_bytes, percent_of
 
 
-OPENCODE_INTERNAL_HTTP_PORT = 4096
 MERGE_PATCH_CONTENT_TYPE = "application/merge-patch+json"
 # (connect, read) seconds for each attempt of the two cluster calls behind an
 # assistant's resource reading. The client retries a read three times, so a
@@ -68,14 +66,6 @@ class K8sService:
                 self.core_api = client.CoreV1Api()
             except Exception:
                 self.enabled = False
-
-    @staticmethod
-    def _positive_int_setting(value, default: int) -> int:
-        try:
-            normalized = int(value)
-        except (TypeError, ValueError):
-            normalized = default
-        return normalized if normalized > 0 else default
 
     def create_agent_runtime(self, agent) -> RuntimeStatus:
         if not self.enabled:
@@ -168,16 +158,6 @@ class K8sService:
             or ""
         ).strip()
 
-    def _runtime_type(self, agent) -> str:
-        raw = getattr(agent, "runtime_type", None)
-        if raw is None or not str(raw).strip():
-            return "native"
-        try:
-            return normalize_runtime_type(raw)
-        except InvalidRuntimeType as exc:
-            agent_id = getattr(agent, "id", "-")
-            raise ValueError(f"Invalid runtime_type for agent {agent_id}: {exc}") from exc
-
     def _effective_mount_path(self, agent) -> str:
         mount_path = getattr(agent, "mount_path", None)
         if mount_path:
@@ -191,7 +171,7 @@ class K8sService:
         prefix = self.settings.agents_volume_sub_path_prefix
         return f"/agent-data/{prefix}/{agent.id}"
 
-    def _build_asset_dirs_init_container(self, agent, *, include_opencode_state: bool = False):
+    def _build_asset_dirs_init_container(self, agent):
         from kubernetes import client
 
         git_image = getattr(agent, "git_image", None) or self.settings.default_agent_git_image or "alpine/git:latest"
@@ -199,14 +179,9 @@ class K8sService:
             "set -eu",
             'mkdir -p "$AGENT_STATE_ROOT/data"',
         ]
-        name = "agent-asset-dirs-init"
-        if include_opencode_state:
-            name = "opencode-persistent-dirs-init"
-            commands.append('mkdir -p "$AGENT_STATE_ROOT/data/.opencode" "$AGENT_STATE_ROOT/opencode-state" "$AGENT_STATE_ROOT/adapter-state"')
-            commands.append('chown -R 0:0 "$AGENT_STATE_ROOT/data" "$AGENT_STATE_ROOT/opencode-state" "$AGENT_STATE_ROOT/adapter-state" || true')
 
         return client.V1Container(
-            name=name,
+            name="agent-asset-dirs-init",
             image=git_image,
             command=["sh", "-c"],
             args=["\n".join(commands)],
@@ -214,17 +189,7 @@ class K8sService:
             volume_mounts=[client.V1VolumeMount(name="agent-data", mount_path="/agent-data")],
         )
 
-    def _opencode_state_dir(self) -> str:
-        return "/root/.local/share/opencode"
-
-    def _opencode_adapter_state_dir(self) -> str:
-        return "/root/.local/share/efp-compat"
-
-    def _opencode_config_path(self, agent) -> str:
-        workspace = self._effective_mount_path(agent).rstrip("/") or "/workspace"
-        return f"{workspace}/.opencode/opencode.json"
-
-    def _native_runtime_session_root(self, agent) -> str:
+    def _runtime_session_root(self, agent) -> str:
         workspace = self._effective_mount_path(agent).rstrip("/") or "/workspace"
         return f"{workspace}/.efp/runtime"
 
@@ -234,7 +199,7 @@ class K8sService:
         # agent-writable and browsable/downloadable via the server-files panel.
         # Home (/root) is agent-private and the runtime re-projects the profile
         # on every pod start, so an ephemeral location is fine. Sessions stay on
-        # the workspace volume (see _native_runtime_session_root).
+        # the workspace volume (see _runtime_session_root).
         return "/root/.efp/config.yaml"
 
     def _mobile_state_dir(self, agent) -> str:
@@ -249,11 +214,6 @@ class K8sService:
         return self._effective_mount_path(agent)
 
     def _build_code_and_skill_init_containers_and_mounts(self, agent):
-        if self._runtime_type(agent) == "opencode":
-            return self._build_opencode_init_containers_and_mounts(agent)
-        return self._build_native_init_containers_and_mounts(agent)
-
-    def _build_native_init_containers_and_mounts(self, agent):
         from kubernetes import client
 
         init_containers = [self._build_asset_dirs_init_container(agent)]
@@ -309,71 +269,6 @@ class K8sService:
                 sub_path=f"{prefix}/{agent.id}/data",
             )
         )
-        return init_containers, volume_mounts
-
-    def _build_opencode_init_containers_and_mounts(self, agent):
-        from kubernetes import client
-
-        git_image = getattr(agent, "git_image", None) or self.settings.default_agent_git_image or "alpine/git:latest"
-        prefix = self.settings.agents_volume_sub_path_prefix
-        volume_mounts = [
-            client.V1VolumeMount(
-                name="agent-data",
-                mount_path=self._effective_mount_path(agent),
-                sub_path=f"{prefix}/{agent.id}/data",
-            ),
-            client.V1VolumeMount(
-                name="agent-data",
-                mount_path=self._opencode_state_dir(),
-                sub_path=f"{prefix}/{agent.id}/opencode-state",
-            ),
-            client.V1VolumeMount(
-                name="agent-data",
-                mount_path=self._opencode_adapter_state_dir(),
-                sub_path=f"{prefix}/{agent.id}/adapter-state",
-            ),
-        ]
-        init_containers = [self._build_asset_dirs_init_container(agent, include_opencode_state=True)]
-        agent_settings_repo_url = self._agent_settings_repo_url(agent)
-        agent_settings_branch = self._agent_settings_branch(agent)
-        agent_settings_repo_subdir = self._agent_settings_repo_subdir(agent)
-        if agent_settings_repo_url:
-            init_containers.append(
-                client.V1Container(
-                    name="agent-settings-git-clone",
-                    image=git_image,
-                    command=["sh", "-c"],
-                    args=[self._agent_settings_git_clone_shell_command(self._effective_mount_path(agent))],
-                    env=self._build_agent_settings_git_clone_env(
-                        agent_settings_repo_url,
-                        agent_settings_branch,
-                        agent_settings_repo_subdir,
-                    ),
-                    volume_mounts=[
-                        client.V1VolumeMount(
-                            name="agent-data",
-                            mount_path=self._effective_mount_path(agent),
-                            sub_path=f"{prefix}/{agent.id}/data",
-                        )
-                    ],
-                )
-            )
-        skill_repo_url = self._skill_repo_url(agent)
-        skill_branch = self._skill_branch(agent)
-        skill_repo_subdir = self._skill_repo_subdir(agent)
-        if skill_repo_url:
-            skills_sub_path = f"{prefix}/{agent.id}/skills-code"
-            init_containers.append(
-                client.V1Container(
-                    name="skills-git-clone",
-                    image=git_image,
-                    command=["sh", "-c"],
-                    args=[self._skill_git_clone_shell_command("/skills-code")],
-                    env=self._build_skill_git_clone_env(skill_repo_url, skill_branch, skill_repo_subdir),
-                    volume_mounts=[client.V1VolumeMount(name="agent-data", mount_path="/skills-code", sub_path=skills_sub_path)],
-                )
-            )
-            volume_mounts.append(client.V1VolumeMount(name="agent-data", mount_path=self._skills_assets_dir(), sub_path=skills_sub_path))
         return init_containers, volume_mounts
 
     def _patch_deployment(self, agent) -> None:
@@ -1088,12 +983,10 @@ class K8sService:
         }
 
     def _agent_common_labels(self, agent) -> dict[str, str]:
-        runtime_type = self._runtime_type(agent)
         agent_settings_meta = self._repo_metadata(self._agent_settings_repo_url(agent), self._agent_settings_branch(agent))
         skill_meta = self._repo_metadata(self._skill_repo_url(agent), self._skill_branch(agent))
         return {
             "app": "agent", "agent-id": agent.id, "owner-id": str(agent.owner_user_id), "managed-by": "portal",
-            "runtime-type": self._sanitize_label_value(runtime_type),
             "agent-settings-git-repo": agent_settings_meta["repo_slug"],
             "agent-settings-git-repo-hash": agent_settings_meta["repo_hash"],
             "agent-settings-git-branch": agent_settings_meta["branch"],
@@ -1101,7 +994,6 @@ class K8sService:
         }
 
     def _agent_metadata_annotations(self, agent) -> dict[str, str]:
-        runtime_type = self._runtime_type(agent)
         agent_settings_meta = self._repo_metadata(self._agent_settings_repo_url(agent), self._agent_settings_branch(agent))
         agent_settings_subdir = self._agent_settings_repo_subdir(agent)
         agent_settings_asset_version = self._agent_settings_asset_version(agent)
@@ -1109,7 +1001,6 @@ class K8sService:
         skill_subdir = self._skill_repo_subdir(agent)
         skill_asset_version = self._skill_asset_version(agent)
         annotations = {}
-        annotations["efp/runtime-type"] = runtime_type
         if agent_settings_meta["raw_repo_url"]:
             annotations["efp/agent-settings-git-repo-url"] = agent_settings_meta["raw_repo_url"]
         if agent_settings_meta["raw_branch"]:
@@ -1131,7 +1022,6 @@ class K8sService:
         return annotations
 
     def _agent_patch_annotations(self, agent) -> dict[str, Optional[str]]:
-        runtime_type = self._runtime_type(agent)
         agent_settings_meta = self._repo_metadata(self._agent_settings_repo_url(agent), self._agent_settings_branch(agent))
         agent_settings_subdir = self._agent_settings_repo_subdir(agent)
         agent_settings_asset_version = self._agent_settings_asset_version(agent)
@@ -1139,7 +1029,6 @@ class K8sService:
         skill_subdir = self._skill_repo_subdir(agent)
         skill_asset_version = self._skill_asset_version(agent)
         return {
-            "efp/runtime-type": runtime_type,
             "efp/agent-settings-git-repo-url": agent_settings_meta["raw_repo_url"] or None,
             "efp/agent-settings-git-branch": agent_settings_meta["raw_branch"] or None,
             "efp/agent-settings-git-subdir": agent_settings_subdir or None,
@@ -1274,11 +1163,6 @@ class K8sService:
         profile_id = str(getattr(agent, "runtime_profile_id", None) or "").strip()
         return f"efp-profile-{profile_id}" if profile_id else "efp-profile-none"
 
-    def _profile_secret_config_key(self, runtime_type: str) -> str:
-        # One runtime-agnostic canonical config for both runtimes; each runtime
-        # applies its own projection at boot.
-        return "config.json"
-
     def _build_agent_container_env(self, agent=None):
         from kubernetes import client
         from app.utils.chat_upload_policy import build_chat_upload_policy
@@ -1296,7 +1180,6 @@ class K8sService:
             # X-Portal-Trust-Token header) and sends it on its own calls to
             # /api/internal/* (app/services/agent_trust.py).
             env.append(client.V1EnvVar(name=TRUST_TOKEN_ENV, value=agent_trust_token(agent.id)))
-            runtime_type = self._runtime_type(agent)
             workspace_dir = self._effective_mount_path(agent)
             profile_secret_name = self._profile_secret_name(agent)
             profile_id = str(getattr(agent, "runtime_profile_id", None) or "").strip() or "none"
@@ -1308,7 +1191,9 @@ class K8sService:
                     value_from=client.V1EnvVarSource(
                         secret_key_ref=client.V1SecretKeySelector(
                             name=profile_secret_name,
-                            key=self._profile_secret_config_key(runtime_type),
+                            # The canonical config; the runtime applies
+                            # its boot-time projection to it.
+                            key="config.json",
                         )
                     ),
                 )
@@ -1325,8 +1210,6 @@ class K8sService:
                 )
             )
             env.append(client.V1EnvVar(name="EFP_PROFILE_ID", value=profile_id))
-            env.append(client.V1EnvVar(name="PORTAL_RUNTIME_TYPE", value=runtime_type))
-            env.append(client.V1EnvVar(name="EFP_RUNTIME_TYPE", value=runtime_type))
             env.append(client.V1EnvVar(name="EFP_WORKSPACE_DIR", value=workspace_dir))
             env.append(client.V1EnvVar(name="EFP_SKILLS_DIR", value=self._skills_assets_dir()))
             env.append(client.V1EnvVar(name="EFP_CONFIG", value=self._efp_config_path(agent)))
@@ -1358,10 +1241,10 @@ class K8sService:
             env.append(client.V1EnvVar(name="MOBILE_AUTO_STATE_DIR", value=self._mobile_state_dir(agent)))
             env.append(client.V1EnvVar(name="MOBILE_AUTO_ARTIFACTS_DIR", value=self._mobile_artifacts_dir(agent)))
             env.append(client.V1EnvVar(name="BROWSERSTACK_LOCAL_BINARY", value="/usr/local/bin/BrowserStackLocal"))
-            # Both runtimes derive credential/config paths from $HOME (gh, aws,
+            # The runtime derives credential/config paths from $HOME (gh, aws,
             # git, ~/.config/efp) and EFP_CONFIG is hardcoded under /root, so pin
-            # HOME=/root for every runtime rather than trusting the container
-            # runtime's implicit default.
+            # HOME=/root rather than trusting the container runtime's implicit
+            # default.
             env.append(client.V1EnvVar(name="HOME", value="/root"))
             # Key for decrypting ENC: values in the profile config at boot.
             # Optional: absent means the config was stored in plaintext; a config
@@ -1378,55 +1261,13 @@ class K8sService:
                     ),
                 )
             )
-            if runtime_type == "native":
-                env.append(client.V1EnvVar(name="EFP_RUNTIME_SESSION_ROOT", value=self._native_runtime_session_root(agent)))
-            elif runtime_type == "opencode":
-                configured_repos_dir = str(getattr(self.settings, "opencode_workspace_repos_dir", "") or "").strip()
-                workspace_repos_dir = configured_repos_dir or f"{workspace_dir.rstrip('/')}/repos"
-                checkout_timeout = self._positive_int_setting(
-                    getattr(self.settings, "opencode_git_checkout_timeout_seconds", 120),
-                    120,
-                )
-                task_completion_timeout = self._positive_int_setting(
-                    getattr(self.settings, "opencode_task_completion_timeout_seconds", 3600),
-                    3600,
-                )
-                chat_submit_timeout = self._positive_int_setting(
-                    getattr(self.settings, "opencode_chat_submit_timeout_seconds", 900),
-                    900,
-                )
-                env.append(client.V1EnvVar(name="OPENCODE_DATA_DIR", value=self._opencode_state_dir()))
-                env.append(client.V1EnvVar(name="EFP_ADAPTER_STATE_DIR", value=self._opencode_adapter_state_dir()))
-                env.append(client.V1EnvVar(name="OPENCODE_WORKSPACE", value=workspace_dir))
-                env.append(client.V1EnvVar(name="EFP_WORKSPACE_REPOS_DIR", value=workspace_repos_dir))
-                env.append(client.V1EnvVar(name="EFP_GIT_CHECKOUT_TIMEOUT_SECONDS", value=str(checkout_timeout)))
-                env.append(client.V1EnvVar(name="EFP_TASK_COMPLETION_TIMEOUT_SECONDS", value=str(task_completion_timeout)))
-                env.append(client.V1EnvVar(name="EFP_CHAT_SUBMIT_TIMEOUT_SECONDS", value=str(chat_submit_timeout)))
-                # Chatbox-driven work can run as long as dispatched tasks; use
-                # the task completion budget so long chats do not flip to
-                # "incomplete" at the (shorter) submit timeout while OpenCode
-                # keeps executing in the background.
-                env.append(client.V1EnvVar(name="EFP_CHAT_COMPLETION_TIMEOUT_SECONDS", value=str(task_completion_timeout)))
-                env.append(client.V1EnvVar(name="OPENCODE_CONFIG", value=self._opencode_config_path(agent)))
-                env.append(client.V1EnvVar(name="EFP_OPENCODE_URL", value=f"http://127.0.0.1:{OPENCODE_INTERNAL_HTTP_PORT}"))
-                env.append(
-                    client.V1EnvVar(
-                        name="EFP_OPENCODE_PERMISSION_MODE",
-                        value=str(getattr(self.settings, "default_opencode_permission_mode", "workspace_full_access") or "workspace_full_access"),
-                    )
-                )
-                env.append(
-                    client.V1EnvVar(
-                        name="EFP_OPENCODE_ALLOW_BASH_ALL",
-                        value="true" if bool(getattr(self.settings, "default_opencode_allow_bash_all", True)) else "false",
-                    )
-                )
+            env.append(client.V1EnvVar(name="EFP_RUNTIME_SESSION_ROOT", value=self._runtime_session_root(agent)))
         return env
 
     def _build_agent_readiness_probe(self):
         from kubernetes import client
 
-        # Both runtimes expose GET /ready on :8000, returning 200 only after
+        # The runtime exposes GET /ready on :8000, returning 200 only after
         # the boot-time profile projection succeeded.
         return client.V1Probe(
             http_get=client.V1HTTPGetAction(path="/ready", port=8000),

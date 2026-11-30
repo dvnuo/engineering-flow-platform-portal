@@ -27,7 +27,6 @@ def test_recovery_uses_run_status_without_old_reconcile_loop():
     assert "startChatRun" + "ReconcileLoop" not in src
     assert "reconcileChatRun" + "Once" not in src
     assert "/active" + "-run" not in abort_fn
-    assert "refreshOpenCodeSessionStatusForAgent" not in abort_fn
     assert "/api/chat/" + "runs" in abort_fn
     assert "/cancel" in abort_fn
     assert "recoverInflightChatRunForAgent" in src
@@ -39,5 +38,4 @@ def test_stop_control_only_follows_local_submit_state():
     src = _src()
     abort_visibility = _extract_js_function(src, "shouldShowAbortChatRunButton")
 
-    assert "agentUsesThinOpenCodeChat" not in abort_visibility
     assert "isSubmitting" in abort_visibility

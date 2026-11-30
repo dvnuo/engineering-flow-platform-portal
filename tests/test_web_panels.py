@@ -283,7 +283,6 @@ def test_agent_async_task_detail_renders_runtime_execution_context(monkeypatch):
             assert task_id == "async-task-1"
             return SimpleNamespace(
                 status="running",
-                runtime_type="opencode",
                 runtime_task_id="async-task-1",
                 request_id="req-runtime",
                 heartbeat_at="2026-06-14 12:00:00",
@@ -299,7 +298,7 @@ def test_agent_async_task_detail_renders_runtime_execution_context(monkeypatch):
 
     assert "Runtime Execution" in html
     assert "Execution Status" in html
-    assert "opencode" in html
+    assert "Runtime Type" not in html
     assert "req-runtime" in html
 
 

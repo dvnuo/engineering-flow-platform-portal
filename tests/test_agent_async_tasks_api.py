@@ -147,7 +147,6 @@ def test_create_agent_async_task_persists_request_inference_settings(monkeypatch
         db.commit()
         db.refresh(profile)
         agent.runtime_profile_id = profile.id
-        agent.runtime_type = "native"
         db.add(agent)
         db.commit()
 

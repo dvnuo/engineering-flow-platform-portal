@@ -20,7 +20,7 @@ The local no-op Kubernetes path can report an assistant as **Ready/Running** wit
 | `01-sign-in.png` | `/login`, GitHub Copilot sign-in offered |
 | `02-workspace.png` | First workspace before an assistant exists |
 | `03-create-assistant.png` | Simple creation dialog with a demonstration name |
-| `04-advanced-setup.png` | Advanced creation, Engine step |
+| `04-advanced-setup.png` | Advanced creation, first step (an older capture: it still shows the runtime choice that step no longer has) |
 | `05-chat-workspace.png` | Selected demonstration assistant with an unsent example prompt, no successful runtime reply |
 | `06-assistant-details.png` | Details and lifecycle controls |
 | `07-connections.png` | Default profile, setup progress and profile information |

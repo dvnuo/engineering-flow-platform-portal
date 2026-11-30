@@ -34,8 +34,8 @@ SUPPORTED_PROVIDERS: tuple[str, ...] = (COPILOT_PROVIDER, AI_PLATFORM_PROVIDER)
 # way VS Code's Auto picker works) and send the model Copilot picked with the
 # session token. "auto" is the Balance tier, the two others VS Code's
 # selectable alternatives; the tier is part of the id so nothing else has to
-# carry it (native: efp_runtime/llm/models.py COPILOT_AUTO_TIERS; opencode:
-# the adapter's copilot_auto_catalog). Copilot-only.
+# carry it (the runtime: efp_runtime/llm/models.py COPILOT_AUTO_TIERS).
+# Copilot-only.
 COPILOT_AUTO_MODEL = "auto"
 COPILOT_AUTO_TIERS: dict[str, str] = {
     COPILOT_AUTO_MODEL: "balance",
@@ -56,7 +56,7 @@ COPILOT_MODELS: tuple[str, ...] = (
 # providers share: a profile switched from one provider to the other keeps
 # one of them and has any other model coerced to the target provider's
 # default (coerce_to_provider_model only keeps a model the target provider
-# has). The native runtime mirrors this tuple (src/efp_runtime/llm/models.py
+# has). The runtime mirrors this tuple (src/efp_runtime/llm/models.py
 # AI_PLATFORM_MODEL_IDS) and lands any id outside its copy on gpt-5.4, so a
 # model added here alone is silently replaced in the assistant.
 AI_PLATFORM_MODELS: tuple[str, ...] = (
@@ -73,7 +73,7 @@ AI_PLATFORM_MODELS: tuple[str, ...] = (
 # image calls. The connector got GPT-6 Luna, GPT-6 Sol and GPT-6.1 Sol first
 # and the chat provider later the same day (2026-11-24); the two lists now
 # hold the same models. It keeps its own name because the choice is the connector's
-# own (coerce_to_image_analysis_model) and the native runtime mirrors it
+# own (coerce_to_image_analysis_model) and the runtime mirrors it
 # separately (IMAGE_ANALYSIS_MODEL_IDS), with the same silent replacement for
 # an id only this file knows.
 IMAGE_ANALYSIS_MODELS: tuple[str, ...] = AI_PLATFORM_MODELS
@@ -101,9 +101,7 @@ PROVIDER_DEFAULT_MODEL: dict[str, str] = {
     AI_PLATFORM_PROVIDER: DEFAULT_AI_PLATFORM_MODEL,
 }
 
-# Request-level inference controls. Context-size controls are currently
-# supported by the native runtime; the OpenCode adapter exposes reasoning as a
-# model variant but owns its context window internally.
+# Request-level inference controls.
 #
 # Copilot bills per token (GitHub AI Credits, since 2026-06-01): reasoning
 # tokens are output tokens, so "high" as the default made every agentic turn
@@ -121,9 +119,8 @@ DEFAULT_CONTEXT_SIZE = 256_000
 MAX_CONTEXT_SIZE = CONTEXT_SIZE_PRESETS[-1]
 # How many model calls one chat message may take before the assistant stops,
 # summarizes and the Portal offers Continue. Stored as ``llm.max_steps``; the
-# runtimes read it as the loop cap (``max_iterations`` on native, the agent's
-# ``steps`` on OpenCode). Blank in both forms leaves the runtime's own default,
-# which is what the placeholder shows.
+# runtime reads it as the loop cap (``max_iterations``). Blank in both forms
+# leaves the runtime's own default, which is what the placeholder shows.
 DEFAULT_MAX_STEPS = 100
 MAX_STEPS_LIMIT = 99999
 

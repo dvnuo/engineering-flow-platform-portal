@@ -12,7 +12,7 @@ def clean_env(monkeypatch):
         'SECRET_', 'DATABASE_', 'DEBUG', 'AGENTS_', 'K8S_', 
         'GITHUB_', 'JIRA_', 'CONFLUENCE_', 'BOOTSTRAP_',
         'DEFAULT_', 'PORTAL_', 'RUNTIME_', 'ALLOW_INSECURE_', 'DELEGATION_', 'ASSETS_', 'GIT_',
-        'AGENT_TASK_', 'OPENCODE_', 'AI_PLATFORM_', 'REGISTRATION_', 'ENABLED_'
+        'AGENT_TASK_', 'AI_PLATFORM_', 'REGISTRATION_'
     )
     for key in list(os.environ.keys()):
         if any(key.startswith(p) for p in env_prefixes):
@@ -129,48 +129,25 @@ def test_settings_default_skill_asset_env_defaults():
     assert settings.default_skill_asset_version == ""
 
 
-def test_settings_exposes_runtime_selection_without_source_overlay(monkeypatch):
-    monkeypatch.setenv("DEFAULT_RUNTIME_TYPE", "opencode")
+def test_settings_have_one_runtime_and_no_source_overlay(monkeypatch):
+    # Variables of the retired runtime choice and of the source overlay may
+    # still be set on a deployment: they are ignored, not read into settings.
+    monkeypatch.setenv("DEFAULT_RUNTIME_TYPE", "native")
+    monkeypatch.setenv("ENABLED_RUNTIME_TYPES", "native")
+    monkeypatch.setenv("DEFAULT_OPENCODE_RUNTIME_IMAGE_REPO", "ghcr.io/acme/retired")
+    monkeypatch.setenv("OPENCODE_WORKSPACE_REPOS_DIR", "/workspace/custom-repos")
     monkeypatch.setenv("ENABLE_RUNTIME_SOURCE_OVERLAY", "true")
     monkeypatch.setenv("DEFAULT_AGENT_RUNTIME_REPO_URL", "https://example.com/runtime.git")
     monkeypatch.setenv("DEFAULT_AGENT_RUNTIME_BRANCH", "main")
     settings = Settings()
-    assert settings.default_runtime_type == "opencode"
-    # The default only names a preferred marker; offering it is a separate opt-in.
-    assert settings.enabled_runtime_types == "native"
-    assert settings.default_opencode_runtime_image_repo == "ghcr.io/dvnuo/efp-opencode-runtime"
-    assert settings.default_opencode_runtime_image_tag == "1.14.39"
-    assert settings.default_opencode_permission_mode == "workspace_full_access"
-    assert settings.default_opencode_allow_bash_all is True
-    assert settings.opencode_workspace_repos_dir == "/workspace/repos"
-    assert settings.opencode_git_checkout_timeout_seconds == 120
-    assert settings.opencode_task_completion_timeout_seconds == 3600
-    assert settings.opencode_chat_submit_timeout_seconds == 900
+    assert settings.default_agent_image_repo == "ghcr.io/dvnuo/engineering-flow-platform"
+    assert settings.default_agent_image_tag == "latest"
+    assert not [name for name in Settings.model_fields if "runtime_type" in name or "opencode" in name]
+    assert not hasattr(settings, "default_runtime_type")
+    assert not hasattr(settings, "enabled_runtime_types")
     assert not hasattr(settings, "enable_runtime_source_overlay")
     assert not hasattr(settings, "default_agent_runtime_repo_url")
     assert not hasattr(settings, "default_agent_runtime_branch")
-
-
-def test_settings_opencode_runtime_env_overrides(monkeypatch):
-    monkeypatch.setenv("DEFAULT_OPENCODE_RUNTIME_IMAGE_REPO", "ghcr.io/acme/opencode")
-    monkeypatch.setenv("DEFAULT_OPENCODE_RUNTIME_IMAGE_TAG", "2.0.0")
-    monkeypatch.setenv("DEFAULT_OPENCODE_PERMISSION_MODE", "ask")
-    monkeypatch.setenv("DEFAULT_OPENCODE_ALLOW_BASH_ALL", "false")
-    monkeypatch.setenv("OPENCODE_WORKSPACE_REPOS_DIR", "/workspace/custom-repos")
-    monkeypatch.setenv("OPENCODE_GIT_CHECKOUT_TIMEOUT_SECONDS", "240")
-    monkeypatch.setenv("OPENCODE_TASK_COMPLETION_TIMEOUT_SECONDS", "7200")
-    monkeypatch.setenv("OPENCODE_CHAT_SUBMIT_TIMEOUT_SECONDS", "1200")
-
-    settings = Settings()
-
-    assert settings.default_opencode_runtime_image_repo == "ghcr.io/acme/opencode"
-    assert settings.default_opencode_runtime_image_tag == "2.0.0"
-    assert settings.default_opencode_permission_mode == "ask"
-    assert settings.default_opencode_allow_bash_all is False
-    assert settings.opencode_workspace_repos_dir == "/workspace/custom-repos"
-    assert settings.opencode_git_checkout_timeout_seconds == 240
-    assert settings.opencode_task_completion_timeout_seconds == 7200
-    assert settings.opencode_chat_submit_timeout_seconds == 1200
 
 
 def test_settings_default_skill_asset_env_overrides(monkeypatch):
@@ -256,14 +233,3 @@ def test_settings_agent_resource_env_overrides(monkeypatch):
     assert settings.default_agent_memory == "1Gi"
     assert settings.default_agent_cpu_limit == "2"
     assert settings.default_agent_memory_limit == "4Gi"
-
-
-def test_settings_enabled_runtime_types_defaults_to_native_only():
-    # opencode stays supported for existing agents but is not offered for new
-    # ones unless a deployment opts in.
-    assert Settings().enabled_runtime_types == "native"
-
-
-def test_settings_enabled_runtime_types_env_override(monkeypatch):
-    monkeypatch.setenv("ENABLED_RUNTIME_TYPES", "native,opencode")
-    assert Settings().enabled_runtime_types == "native,opencode"

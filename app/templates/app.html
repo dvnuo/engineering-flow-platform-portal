@@ -678,9 +678,9 @@
 
     <form id="create-form" class="stack">
       <ol class="create-agent-steps" aria-label="{{ t('Create assistant steps') }}">
-        <li class="create-agent-step is-active" data-create-step-indicator="runtime">
+        <li class="create-agent-step is-active" data-create-step-indicator="name">
           <span class="create-agent-step-index">1</span>
-          <span class="create-agent-step-label">{{ t("Engine") }}</span>
+          <span class="create-agent-step-label">{{ t("Name") }}</span>
         </li>
         <li class="create-agent-step" data-create-step-indicator="instructions">
           <span class="create-agent-step-index">2</span>
@@ -696,43 +696,11 @@
         </li>
       </ol>
 
-      <section class="create-agent-step-panel" data-create-step-panel="runtime">
+      <section class="create-agent-step-panel" data-create-step-panel="name">
         <div>
           <label>{{ t("Assistant Name") }}</label>
           <input name="name" placeholder="MyAgent" value="MyAgent" required />
         </div>
-        <fieldset class="runtime-type-fieldset">
-          <legend>{{ t("Engine") }}</legend>
-          <div
-            id="create-runtime-type-select"
-            class="runtime-type-radio-group"
-            role="radiogroup"
-            aria-describedby="create-runtime-type-hint"
-          >
-            {# Only the engines this Portal offers for new assistants
-               (ENABLED_RUNTIME_TYPES); the wizard re-renders the same set from
-               /api/agents/defaults once it has loaded. #}
-            {% for option in create_runtime_type_options %}
-            <label class="runtime-type-radio-option">
-              <input
-                class="runtime-type-radio-input"
-                type="radio"
-                name="runtime_type"
-                value="{{ option.value }}"
-                {% if option.checked %}checked{% endif %}
-              />
-              <span class="runtime-type-radio-card">
-                <span class="runtime-type-radio-control" aria-hidden="true"></span>
-                <span class="runtime-type-radio-copy">
-                  <span class="runtime-type-radio-title">{{ option.label }}</span>
-                  <span class="runtime-type-radio-description">{{ option.description }}</span>
-                </span>
-              </span>
-            </label>
-            {% endfor %}
-          </div>
-          <p id="create-runtime-type-hint" class="portal-modal-copy"></p>
-        </fieldset>
       </section>
 
       <section class="create-agent-step-panel hidden" data-create-step-panel="instructions">
@@ -793,9 +761,9 @@
     <form id="edit-form" class="stack">
       <input type="hidden" name="id" />
       <ol class="create-agent-steps" aria-label="{{ t('Edit assistant steps') }}">
-        <li class="create-agent-step is-active" data-edit-step-indicator="runtime">
+        <li class="create-agent-step is-active" data-edit-step-indicator="name">
           <span class="create-agent-step-index">1</span>
-          <span class="create-agent-step-label">{{ t("Engine") }}</span>
+          <span class="create-agent-step-label">{{ t("Name") }}</span>
         </li>
         <li class="create-agent-step" data-edit-step-indicator="instructions">
           <span class="create-agent-step-index">2</span>
@@ -811,15 +779,10 @@
         </li>
       </ol>
 
-      <section class="create-agent-step-panel" data-edit-step-panel="runtime">
+      <section class="create-agent-step-panel" data-edit-step-panel="name">
         <div>
           <label>{{ t("Assistant Name") }}</label>
           <input name="name" placeholder="MyAgent" required />
-        </div>
-        <div>
-          <label>{{ t("Engine") }}</label>
-          <div id="edit-runtime-type-display" class="portal-readonly-field">native</div>
-          <p class="portal-modal-copy">{{ t("The engine is fixed after creation.") }}</p>
         </div>
       </section>
 

@@ -259,12 +259,12 @@ def test_a_blocked_skill_says_so_and_says_why():
         skills=[{
             **DEFAULT_SKILL,
             "callable": False,
-            "blocked_reason": "skill denied by current OpenCode permission profile",
+            "blocked_reason": "skill denied by current runtime permission profile",
         }],
     )["html"]
 
     assert "is-blocked" in html
-    assert "denied by current OpenCode permission profile" in html
+    assert "denied by current runtime permission profile" in html
 
 
 def test_a_blocked_skill_with_no_stated_reason_still_explains_itself():

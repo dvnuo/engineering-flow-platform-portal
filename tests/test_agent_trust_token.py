@@ -387,11 +387,10 @@ def test_assistant_pod_receives_its_token():
     from app.services.k8s_service import K8sService
 
     service = K8sService()
-    for runtime_type in ("native", "opencode"):
-        agent = SimpleNamespace(id="agent-1", runtime_type=runtime_type, mount_path="/workspace", name="A")
-        env = {item.name: getattr(item, "value", None) for item in service._build_agent_container_env(agent)}
-        assert env["EFP_PORTAL_TRUST_TOKEN"] == _expected("agent-1")
-        assert env["PORTAL_AGENT_ID"] == "agent-1"
+    agent = SimpleNamespace(id="agent-1", mount_path="/workspace", name="A")
+    env = {item.name: getattr(item, "value", None) for item in service._build_agent_container_env(agent)}
+    assert env["EFP_PORTAL_TRUST_TOKEN"] == _expected("agent-1")
+    assert env["PORTAL_AGENT_ID"] == "agent-1"
 
 
 def test_no_token_in_an_env_without_an_assistant():
@@ -410,7 +409,6 @@ def test_deployment_patch_carries_the_token():
     agent = SimpleNamespace(
         id="agent-1",
         owner_user_id=1,
-        runtime_type="native",
         mount_path="/workspace",
         name="A",
         image="example/image:latest",

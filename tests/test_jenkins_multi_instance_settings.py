@@ -439,13 +439,13 @@ def test_end_to_end_connector_save_persists_multiple_jenkins_instances(monkeypat
         (dict(LEGACY_FLAT_JENKINS), True),
     ],
 )
-def test_native_cli_instructions_follow_the_jenkins_instances(jenkins_section, expected):
+def test_cli_instructions_follow_the_jenkins_instances(jenkins_section, expected):
     from app.services.runtime_profile_context_projection import (
         RUNTIME_PROFILE_CLI_TOOL_INSTRUCTIONS,
         project_canonical_for_runtime,
     )
 
-    projected = project_canonical_for_runtime({"jenkins": jenkins_section}, "native")
+    projected = project_canonical_for_runtime({"jenkins": jenkins_section})
     texts = projected.get("instruction_texts") or []
     assert (RUNTIME_PROFILE_CLI_TOOL_INSTRUCTIONS in texts) is expected
 

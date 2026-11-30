@@ -33,7 +33,7 @@ def _copilot_authorized(monkeypatch, *, token="gho_test_token", login="Alice", n
     """Make the device flow report 'authorized' and GitHub resolve the account."""
     import app.api.auth as auth_api
 
-    async def fake_start(*, user_id, github_base_url=None, runtime_type=None):
+    async def fake_start(*, user_id, github_base_url=None):
         return 200, {
             "auth_id": "auth-1",
             "device_code": "device-1",
@@ -42,7 +42,6 @@ def _copilot_authorized(monkeypatch, *, token="gho_test_token", login="Alice", n
             "verification_complete_url": "https://github.com/login/device?user_code=ABCD-EFGH",
             "expires_in": 900,
             "interval": 5,
-            "runtime_type": "native",
         }
 
     async def fake_check(*, user_id, auth_id, device_code):

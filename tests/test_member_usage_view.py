@@ -21,7 +21,7 @@ NOW = datetime(2026, 11, 5, 12, 0, 0)
 def _execution(db, agent, user, *, created_at, credits):
     db.add(
         AgentExecution(
-            agent_id=agent.id, kind="chat", status="succeeded", source="portal", runtime_type="native",
+            agent_id=agent.id, kind="chat", status="succeeded", source="portal",
             owner_user_id=user.id, created_by_user_id=user.id, model="gpt-6.1", estimated_credits=credits,
             created_at=created_at, updated_at=created_at, started_at=created_at, finished_at=created_at,
         )

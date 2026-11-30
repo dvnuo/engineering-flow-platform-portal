@@ -29,7 +29,6 @@ from app.services.error_log_service import SOURCE_APP, record_error
 
 logger = logging.getLogger(__name__)
 
-RUNTIME_TYPE_APP = "app"
 CRASH_KINDS = ("crashed", "killed")
 CRASH_THROTTLE_SECONDS = 600.0
 LOG_TAIL_CHARS = 6000
@@ -83,7 +82,6 @@ def record_deploy_failure(db: Session, release: AppRelease, app: Optional[App], 
             ),
             user_id=app.owner_user_id if app is not None else None,
             execution_id=release.id,
-            runtime_type=RUNTIME_TYPE_APP,
             kind=str(release.kind or "deploy"),
             commit=True,
         )
@@ -145,7 +143,6 @@ def record_host_crash(db: Session, app: App, kind: str, detail: Any = None, at: 
             message="%s %s." % (_label(app, app.id), _crash_reason(kind, detail)),
             detail=_lines([("app_id", app.id), ("reported_at", str(at)[:40] if at else None)], tail[-LOG_TAIL_CHARS:]),
             user_id=app.owner_user_id,
-            runtime_type=RUNTIME_TYPE_APP,
             kind=kind,
             commit=True,
         )

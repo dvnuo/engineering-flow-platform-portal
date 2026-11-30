@@ -44,7 +44,7 @@ from app.services.app_sdk.llm_types import ERROR_STATUS, LlmGatewayError, LlmReq
 
 # The concrete model an app gets when its owner's Copilot setting is one of
 # the "auto" ids: the model the runtimes fall back to when Copilot's own
-# routing cannot be used (the native runtime's DEFAULT_MODEL_ID).
+# routing cannot be used (the runtime's DEFAULT_MODEL_ID).
 COPILOT_APP_DEFAULT_MODEL = "gpt-6-sol"
 
 ROLES = ("user", "assistant")

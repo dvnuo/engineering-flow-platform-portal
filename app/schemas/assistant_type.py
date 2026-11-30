@@ -3,15 +3,12 @@ from datetime import datetime
 from pydantic import BaseModel, field_validator
 from typing import Optional
 
-from app.contracts.runtime_type import normalize_runtime_type
-
 
 class AssistantTypeResponse(BaseModel):
     id: str
     name: str
     description: Optional[str] = None
     icon: str
-    runtime_type: str
     agent_settings_branch: Optional[str] = None
     skill_branch: Optional[str] = None
     sort_order: int
@@ -27,7 +24,6 @@ class AssistantTypeCreateRequest(BaseModel):
     name: str
     description: Optional[str] = None
     icon: str = "bot"
-    runtime_type: str = "native"
     agent_settings_branch: Optional[str] = None
     skill_branch: Optional[str] = None
     sort_order: int = 0
@@ -46,11 +42,6 @@ class AssistantTypeCreateRequest(BaseModel):
     def validate_icon(cls, value: str) -> str:
         return (value or "").strip() or "bot"
 
-    @field_validator("runtime_type")
-    @classmethod
-    def validate_runtime_type(cls, value: str) -> str:
-        return normalize_runtime_type(value or "native")
-
     @field_validator("agent_settings_branch", "skill_branch", "description")
     @classmethod
     def normalize_optional_text(cls, value: Optional[str]) -> Optional[str]:
@@ -65,18 +56,10 @@ class AssistantTypeUpdateRequest(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
     icon: Optional[str] = None
-    runtime_type: Optional[str] = None
     agent_settings_branch: Optional[str] = None
     skill_branch: Optional[str] = None
     sort_order: Optional[int] = None
     is_active: Optional[bool] = None
-
-    @field_validator("runtime_type")
-    @classmethod
-    def validate_runtime_type(cls, value: Optional[str]) -> Optional[str]:
-        if value is None:
-            return None
-        return normalize_runtime_type(value)
 
 
 class SimpleAgentCreateRequest(BaseModel):
