@@ -18,6 +18,7 @@ from app.repositories.agent_repo import AgentRepository
 from app.repositories.agent_task_repo import AgentTaskRepository
 from app.repositories.audit_repo import AuditRepository
 from app.services.k8s_service import K8sService
+from app.services.share_transcripts import sync_agent_share_copies_before_stop
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +113,8 @@ class IdleAgentStopWorker:
         return stopped
 
     def _stop_idle_agent(self, db, agent_repo: AgentRepository, agent) -> bool:
+        # Its share links outlive the stop: store the shared sessions first.
+        sync_agent_share_copies_before_stop(agent)
         try:
             runtime = self.k8s.stop_agent(agent)
         except Exception:

@@ -72,6 +72,12 @@
           </a>
         </div>
       </section>
+      {# Shown when the page has the Portal's saved copy instead of the live
+         session (the assistant is stopped, or does not answer). #}
+      <div id="share-stored-notice" class="share-state share-stored-notice hidden" role="status">
+        <i data-lucide="moon" class="share-icon" aria-hidden="true"></i>
+        <div><strong id="share-stored-title"></strong><span id="share-stored-body"></span></div>
+      </div>
       <main id="share-transcript" class="share-transcript is-tools-hidden" aria-live="polite">
         <div class="share-state"><span class="share-state-spinner" aria-hidden="true"></span>{{ t("Loading the conversation…") }}</div>
       </main>

@@ -71,6 +71,9 @@ def harness(monkeypatch):
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_current_user] = lambda: current["user"]
+    # Sharing also stores the Portal's copy of the session, which reads the
+    # assistant's pod (tests/test_share_stored_copy.py); there is none here.
+    monkeypatch.setattr(api_module, "sync_share_copy_blocking", lambda share_id, **_kwargs: False)
     monkeypatch.setattr(api_module, "get_settings", lambda: SimpleNamespace(base_uri="https://portal.example.com", session_share_anyone_enabled=True))
     client = TestClient(app)
     try:

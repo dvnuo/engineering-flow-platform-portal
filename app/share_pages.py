@@ -1,12 +1,16 @@
 """The read-only share page (``/share/{token}``) and the data it reads live from the runtime.
 
-A share is not a snapshot: every load forwards ``GET api/sessions/{id}`` to
-the assistant's runtime with the agent context the Portal builds from the
-share row (``share_transcripts.load_share_transcript``), projects the answer
-to the viewer-safe transcript and returns that. The viewer never chooses the
-agent or the session, and nothing but the transcript and the raster images
-it shows leaves through these routes. A stopped assistant is reported as
-such; a view never starts it and never counts as its activity.
+A share is not a snapshot: while the assistant runs, every load forwards
+``GET api/sessions/{id}`` to its runtime with the agent context the Portal
+builds from the share row (``share_transcripts.load_share_transcript``),
+projects the answer to the viewer-safe transcript and returns that. The
+viewer never chooses the agent or the session, and nothing but the
+transcript and the raster images it shows leaves through these routes.
+
+While the assistant is stopped, the page gets the Portal's copy of that
+transcript, which every live read keeps current (``stored`` in the data
+says so, with when the copy was last checked against the runtime). A view
+never starts the assistant and never counts as its activity.
 
 These are the first routes of the Portal a visitor may reach without a
 session cookie (``anyone`` shares); ``members`` shares go through the same
@@ -33,6 +37,7 @@ from app.repositories.agent_session_metadata_repo import AgentSessionMetadataRep
 from app.repositories.session_share_repo import SessionShareRepository
 from app.repositories.user_repo import UserRepository
 from app.services.session_context_preview import parse_metadata_json
+from app.services import share_transcript_store
 from app.services.session_share_service import effective_scope, is_inline_image_type, share_path, viewer_may_open
 from app.services.share_transcripts import STATUS_OK, load_share_transcript
 
@@ -56,6 +61,14 @@ class ShareView:
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _utc_iso(value: Any) -> Optional[str]:
+    """ISO text of a timestamp the database keeps as naive UTC."""
+
+    if not isinstance(value, datetime):
+        return None
+    return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).isoformat()
 
 
 def _owner_display_name(db, share) -> str:
@@ -187,6 +200,11 @@ async def share_data(request: Request, token: str):
                 "scope": effective_scope(view.share),
                 "loaded_at": _now_iso(),
                 "running": bool(transcript.get("running")),
+                # The Portal's copy, shown because the assistant is stopped
+                # or silent: why, and when the copy last matched the runtime.
+                "stored": bool(transcript.get("stored")),
+                "stored_reason": transcript.get("stored_reason"),
+                "synced_at": _utc_iso(transcript.get("synced_at")),
                 "can_open_in_portal": can_open,
                 # Open in Portal needs the assistant and the session: the page
                 # remembers the session as the assistant's last one and opens it.
@@ -217,6 +235,16 @@ async def share_file(request: Request, token: str, file_id: str):
 
         transcript = await load_share_transcript(view.share, view.agent, portal_web._forward_runtime)
         if transcript["status"] != STATUS_OK or file_id not in transcript["file_ids"]:
+            return Response(status_code=404)
+
+        # The Portal's copy of the image first: it is the same upload, and it
+        # is all there is while the assistant is stopped.
+        kept = share_transcript_store.load_file(db, str(view.share.id), file_id)
+        if kept is not None and is_inline_image_type(kept[1]):
+            headers = _harden_attachment_response_headers(kept[1], {})
+            headers["Cache-Control"] = "private, max-age=300"
+            return Response(content=kept[0], media_type=kept[1], headers=headers)
+        if transcript.get("stored"):
             return Response(status_code=404)
 
         try:

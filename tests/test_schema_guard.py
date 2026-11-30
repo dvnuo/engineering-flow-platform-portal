@@ -20,6 +20,8 @@ REQUIRED_PORTAL_TABLES = (
     "platform_settings",
     "user_connectors",
     "session_shares",
+    "session_share_transcripts",
+    "session_share_files",
     "usage_daily_rollups",
     "error_events",
     "groups",
@@ -143,4 +145,8 @@ def test_portal_schema_guard_requires_the_session_shares_table():
     from app.services.schema_guard import REQUIRED_PORTAL_TABLES as GUARD_TABLES
 
     assert "session_shares" in GUARD_TABLES
+    # Nor without migration 0050: a share page of a stopped assistant reads
+    # the Portal's copy of the session from these two.
+    assert "session_share_transcripts" in GUARD_TABLES
+    assert "session_share_files" in GUARD_TABLES
     assert set(REQUIRED_PORTAL_TABLES) == set(GUARD_TABLES)
