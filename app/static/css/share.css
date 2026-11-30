@@ -216,6 +216,7 @@ body { margin: 0; color: var(--share-text); -webkit-font-smoothing: antialiased;
 
 .share-state { display: flex; align-items: flex-start; gap: 12px; padding: 18px 20px; border-radius: 14px; border: 1px solid var(--share-line); background: var(--share-bg-soft); color: var(--share-text-soft); font-size: 14px; line-height: 1.6; }
 .share-state strong { display: block; margin-bottom: 2px; color: var(--share-text); }
+.share-stored-notice { margin-bottom: 28px; }
 .share-state .share-icon { width: 18px; height: 18px; margin-top: 2px; color: var(--share-muted); }
 .share-state-spinner { width: 16px; height: 16px; margin-top: 3px; flex: 0 0 auto; border-radius: 999px; border: 2px solid var(--share-line-strong); border-top-color: var(--share-accent); animation: share-spin .8s linear infinite; }
 

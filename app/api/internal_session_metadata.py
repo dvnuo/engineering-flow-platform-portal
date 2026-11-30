@@ -1,6 +1,6 @@
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.i18n import N_
@@ -14,6 +14,7 @@ from app.schemas.agent_session_metadata import (
 )
 from app.security.internal_api import require_agent_trust_token
 from app.services.session_context_preview import parse_metadata_json, serialize_agent_session_metadata_with_preview
+from app.services.share_transcripts import share_id_for_session, sync_share_copy_after_publish
 
 # Every route here is /api/internal/agents/{agent_id}/...: the caller has to be
 # that assistant's runtime (app/security/internal_api.py).
@@ -43,8 +44,27 @@ def _metadata_json_keeping_the_title(repo: AgentSessionMetadataRepository, agent
     return json.dumps(incoming, ensure_ascii=False)
 
 
+def _refresh_share_copy(background_tasks: BackgroundTasks, db: Session, agent_id: str, session_id: str) -> None:
+    """A report about a shared session means it just changed: read it once the report is answered.
+
+    The runtime reports when a turn starts, when it ends and when the
+    session is named, which is every moment the transcript a share page
+    shows can differ from the Portal's copy of it.
+    """
+
+    share_id = share_id_for_session(db, agent_id, session_id)
+    if share_id is not None:
+        background_tasks.add_task(sync_share_copy_after_publish, share_id)
+
+
 @router.put("/api/internal/agents/{agent_id}/sessions/{session_id}/metadata", response_model=AgentSessionMetadataResponse)
-def upsert_session_metadata(agent_id: str, session_id: str, payload: AgentSessionMetadataUpsertRequest, db: Session = Depends(get_db)):
+def upsert_session_metadata(
+    agent_id: str,
+    session_id: str,
+    payload: AgentSessionMetadataUpsertRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     agent = AgentRepository(db).get_by_id(agent_id)
     if not agent:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=N_("Agent not found"))
@@ -52,11 +72,18 @@ def upsert_session_metadata(agent_id: str, session_id: str, payload: AgentSessio
     fields = payload.model_dump()
     fields["metadata_json"] = _metadata_json_keeping_the_title(repo, agent_id, session_id, fields.get("metadata_json"))
     record = repo.upsert(agent_id=agent_id, session_id=session_id, **fields)
+    _refresh_share_copy(background_tasks, db, agent_id, session_id)
     return AgentSessionMetadataResponse.model_validate(serialize_agent_session_metadata_with_preview(record))
 
 
 @router.patch("/api/internal/agents/{agent_id}/sessions/{session_id}/title")
-def update_session_title(agent_id: str, session_id: str, payload: SessionTitleUpdateRequest, db: Session = Depends(get_db)):
+def update_session_title(
+    agent_id: str,
+    session_id: str,
+    payload: SessionTitleUpdateRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     """The runtime named (or renamed) a session: keep only ``session_title`` in the row's metadata.
 
     A full metadata publish replaces every column of the row, and the title
@@ -76,6 +103,7 @@ def update_session_title(agent_id: str, session_id: str, payload: SessionTitleUp
     metadata = parse_metadata_json(getattr(record, "metadata_json", None)) if record else {}
     metadata["session_title"] = title
     repo.upsert(agent_id=agent_id, session_id=session_id, metadata_json=json.dumps(metadata, ensure_ascii=False))
+    _refresh_share_copy(background_tasks, db, agent_id, session_id)
     return {"success": True, "agent_id": agent_id, "session_id": session_id, "title": title}
 
 @router.get("/api/internal/agents/{agent_id}/sessions/{session_id}/metadata", response_model=AgentSessionMetadataResponse)

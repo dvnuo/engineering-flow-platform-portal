@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.session_share import SessionShare
+from app.services.share_transcript_store import drop_copy
 
 
 def new_share_token() -> str:
@@ -72,6 +73,9 @@ class SessionShareRepository:
         return share
 
     def delete(self, share: SessionShare) -> None:
+        """Revoke a share; the Portal's copy of its session goes with it."""
+
+        drop_copy(self.db, share.id, commit=False)
         self.db.delete(share)
         self.db.commit()
 
@@ -91,6 +95,7 @@ class SessionShareRepository:
         shares = self.list_by_agent(agent_id)
         tokens = [share.token for share in shares]
         for share in shares:
+            drop_copy(self.db, share.id, commit=False)
             self.db.delete(share)
         if shares:
             self.db.commit()

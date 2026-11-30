@@ -32,6 +32,8 @@ REQUIRED_PORTAL_TABLES = (
     "platform_settings",
     "user_connectors",
     "session_shares",
+    "session_share_transcripts",
+    "session_share_files",
     "usage_daily_rollups",
     "error_events",
     "groups",

@@ -78,6 +78,11 @@ def harness(monkeypatch):
     db.refresh(anyone)
 
     monkeypatch.setattr(pages, "SessionLocal", TestingSessionLocal)
+    # Every live read also keeps the Portal's copy of the session
+    # (tests/test_share_stored_copy.py); here that work stays in this
+    # database and the image copy a view would start is left out.
+    monkeypatch.setattr(transcripts, "SessionLocal", TestingSessionLocal)
+    monkeypatch.setattr(transcripts, "_copy_images_in_background", lambda _share_id: None)
     transcripts.clear_share_transcripts()
 
     viewer = {"value": (None, "missing_session")}

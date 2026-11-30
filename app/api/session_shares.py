@@ -18,7 +18,8 @@ from app.services.session_share_service import (
     normalize_share_title,
     share_url,
 )
-from app.services.share_transcripts import invalidate_share_transcript
+from app.services import share_transcript_store
+from app.services.share_transcripts import invalidate_share_transcript, sync_share_copy_blocking
 from app.utils.task_sessions import is_task_session_id
 
 router = APIRouter(prefix="/api/agents/{agent_id}/sessions/{session_id}/share", tags=["session-shares"])
@@ -82,6 +83,7 @@ def upsert_session_share(
 
     repo = SessionShareRepository(db)
     share = repo.get_by_agent_and_session(agent.id, normalized_session_id)
+    created = share is None
     if share is None:
         share = repo.create(
             agent_id=agent.id,
@@ -108,6 +110,13 @@ def upsert_session_share(
                 user.id,
                 {"agent_id": agent.id, "scope": scope},
             )
+    # The link is handed out with the Portal's copy of the session already
+    # stored, so it opens even if the assistant is stopped a minute later. A
+    # share from before the copies existed gets its own the same way. Best
+    # effort: an assistant that is stopped right now is not started for it.
+    if created or not share_transcript_store.has_transcript(db, share.id):
+        sync_share_copy_blocking(share.id, db=db)
+        db.refresh(share)
     return _response(request, share)
 
 

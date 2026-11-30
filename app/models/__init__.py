@@ -4,7 +4,7 @@ from app.models.agent_task import AgentTask
 from app.models.agent_execution import AgentExecution
 from app.models.agent_session_metadata import AgentSessionMetadata
 from app.models.runtime_profile import RuntimeProfile
-from app.models.session_share import SessionShare
+from app.models.session_share import SessionShare, SessionShareFile, SessionShareTranscript
 from app.models.group import Group
 from app.models.user import User
 from app.models.user_allowlist import UserAllowlistEntry
@@ -44,6 +44,8 @@ __all__ = [
     "AgentExecution",
     "AgentSessionMetadata",
     "SessionShare",
+    "SessionShareFile",
+    "SessionShareTranscript",
     "RuntimeCapabilityCatalogSnapshot",
     "DelegationRule",
     "DelegationRuleRun",

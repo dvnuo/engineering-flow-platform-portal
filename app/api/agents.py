@@ -52,7 +52,7 @@ from app.services.runtime_profile_secret_service import RuntimeProfileSecretServ
 from app.services.runtime_status_cache import resource_reading_cache, runtime_status_cache
 from app.services.runtime_profile_service import RuntimeProfileService
 from app.repositories.session_share_repo import SessionShareRepository
-from app.services.share_transcripts import invalidate_share_transcript
+from app.services.share_transcripts import invalidate_share_transcript, sync_agent_share_copies_before_stop
 from app.utils.git_urls import normalize_git_repo_url
 from app.utils.agent_responses import build_agent_response
 from app.utils.naming import runtime_names
@@ -798,6 +798,9 @@ def stop_agent(agent_id: str, user=Depends(get_current_user), db: Session = Depe
     if not can_transition(agent.status, "stopped"):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Cannot stop agent from status '{agent.status}'")
 
+    # Share links keep working while the assistant is stopped: store what its
+    # shared sessions look like now, while the pod can still be asked.
+    sync_agent_share_copies_before_stop(agent)
     runtime = k8s_service.stop_agent(agent)
     agent.status = runtime.status
     agent.last_error = runtime.message

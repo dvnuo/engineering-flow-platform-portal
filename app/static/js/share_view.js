@@ -18,6 +18,10 @@
  * reports a run in progress it refreshes itself every 30 s while visible. A
  * refresh that brings the same transcript back leaves the DOM alone, so the
  * reader's scroll position and open diagrams survive it.
+ *
+ * While the assistant is stopped the data is the Portal's saved copy of the
+ * session ("stored"): the same transcript, a notice saying so, and the same
+ * 30 s refresh, so the page follows the session again once the assistant runs.
  */
 (function () {
   "use strict";
@@ -35,6 +39,9 @@
     title: document.getElementById("share-title"),
     loadedAt: document.getElementById("share-loaded-at"),
     running: document.getElementById("share-running"),
+    storedNotice: document.getElementById("share-stored-notice"),
+    storedTitle: document.getElementById("share-stored-title"),
+    storedBody: document.getElementById("share-stored-body"),
     refresh: document.getElementById("share-refresh"),
     copyMarkdown: document.getElementById("share-copy-markdown"),
     showTools: document.getElementById("share-show-tools"),
@@ -425,6 +432,19 @@
       anchor.target = "_blank";
       anchor.rel = "noopener noreferrer";
     });
+    root.querySelectorAll("a.share-attachment-image > img").forEach(function (image) {
+      // An image that cannot be loaded (the assistant is stopped and the
+      // Portal kept no copy of it) shows as its file name, not as a broken picture.
+      image.addEventListener("error", function () {
+        var link = image.parentNode;
+        if (!link || !link.parentNode) return;
+        var chip = document.createElement("span");
+        chip.className = "message-attachment-file";
+        chip.title = t("This image cannot be shown right now.");
+        chip.innerHTML = "<span class=\"message-attachment-body\"><span class=\"message-attachment-name\">" + escapeHtml(image.alt || t("attachment")) + "</span></span>";
+        link.parentNode.replaceChild(chip, link);
+      });
+    });
     root.querySelectorAll("table").forEach(function (table) {
       if (table.closest(".message-table-wrap")) return;
       var wrapper = document.createElement("div");
@@ -624,6 +644,20 @@
     return "";
   }
 
+  // The notice above a transcript that is the Portal's saved copy.
+  function renderStoredNotice(data) {
+    if (!dom.storedNotice) return;
+    var show = Boolean(data.stored) && data.status === "ok";
+    dom.storedNotice.classList.toggle("hidden", !show);
+    if (!show) return;
+    if (dom.storedTitle) {
+      dom.storedTitle.textContent = data.stored_reason === "runtime_unreachable"
+        ? t("The assistant is not answering right now.")
+        : t("The assistant is not running.");
+    }
+    if (dom.storedBody) dom.storedBody.textContent = t("This is the conversation as it was last saved. It follows the session again once the assistant runs.");
+  }
+
   function transcriptFingerprint(data) {
     try {
       return JSON.stringify([data.title, data.messages]);
@@ -650,8 +684,13 @@
     var title = String(data.title || t("Shared session"));
     if (dom.title) dom.title.textContent = title;
     document.title = title + " " + MIDDLE_DOT + " " + t("Shared session");
-    if (dom.loadedAt) dom.loadedAt.textContent = t("Updated {time}", { time: formatTime(data.loaded_at) });
+    if (dom.loadedAt) {
+      dom.loadedAt.textContent = data.stored && data.synced_at
+        ? t("Saved {time}", { time: formatTime(data.synced_at) })
+        : t("Updated {time}", { time: formatTime(data.loaded_at) });
+    }
     if (dom.running) dom.running.classList.toggle("hidden", !data.running);
+    renderStoredNotice(data);
     if (dom.openPortal) {
       var canOpen = Boolean(data.can_open_in_portal && data.portal_url);
       dom.openPortal.classList.toggle("hidden", !canOpen);
@@ -684,7 +723,7 @@
 
   function scheduleAutoRefresh() {
     if (state.timer) { clearTimeout(state.timer); state.timer = null; }
-    if (!state.data || !state.data.running) return;
+    if (!state.data || !(state.data.running || state.data.stored)) return;
     state.timer = setTimeout(function () {
       state.timer = null;
       if (document.visibilityState === "visible") load({ fresh: false });
@@ -755,7 +794,7 @@
     });
   }
   document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "visible" && state.data && state.data.running && !state.timer) load({ fresh: false });
+    if (document.visibilityState === "visible" && state.data && (state.data.running || state.data.stored) && !state.timer) load({ fresh: false });
   });
   // lucide is deferred: the header icons are drawn once it is here, and again
   // with every render.
