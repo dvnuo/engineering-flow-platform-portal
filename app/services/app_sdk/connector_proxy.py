@@ -10,7 +10,10 @@ connector assigns that connector, verified against the Portal's CA trust.
 The caller chooses a method, a path below the connector's address, a query, a
 few headers and a body; it can never choose the host, the credentials or
 where a redirect leads. The connector's account is a shared service account,
-not the member: nothing here says who "me" is. The address itself is the
+not the member: nothing here says who "me" is. HEET is the exception on both
+counts: it is signed with the owner's own HEET token, so an app's visitors
+read what the owner may see, and it is read-only for every app (READ_ONLY),
+whatever the owner allows. The address itself is the
 owner's setting; one that means the Portal's own machine or a link-local
 address is never called (``_outbound.refused_target``), and a row the owner
 switched off is never used.
@@ -33,6 +36,7 @@ from urllib.parse import quote, unquote, urlencode, urlsplit, urlunsplit
 
 import httpx
 
+from app.schemas.runtime_profile import HEET_DEFAULT_APPLICATION_NAME
 from app.services import connector_http
 from app.services.app_sdk._outbound import (
     CONNECT_TIMEOUT_SECONDS,
@@ -45,7 +49,11 @@ from app.services.app_sdk._outbound import (
     unlogged,
 )
 
-SUPPORTED = ("jira", "confluence", "github", "jenkins", "nexus", "splunk")
+SUPPORTED = ("jira", "confluence", "github", "jenkins", "nexus", "splunk", "heet")
+# Connectors no app writes to, with or without ``allow_write``: nothing in the
+# platform changes anything in HEET (its CLI sends GET alone), and its
+# endpoints that are not reads create metric snapshots.
+READ_ONLY = frozenset({"heet"})
 
 READ_METHODS = frozenset({"GET", "HEAD"})
 METHODS = READ_METHODS | frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -145,6 +153,10 @@ class _Target:
     type: str
     base_url: str
     auth_headers: dict[str, str] = field(default_factory=dict, repr=False)
+    # Headers the connector sends with every request that are no credential
+    # (HEET's application-name). Like the sign-in they are never the caller's,
+    # but they are not looked for in a response to be blanked.
+    fixed_headers: dict[str, str] = field(default_factory=dict)
     # The instance row's own proxy setting, when it has one.
     instance_proxy: str | None = None
     secrets: tuple[str, ...] = field(default=(), repr=False)
@@ -189,7 +201,7 @@ async def request(
     kind = str(connector_type or "").strip().lower() if isinstance(connector_type, str) else ""
     if kind not in SUPPORTED:
         raise ConnectorProxyError("invalid_request", "connector type must be one of: " + ", ".join(SUPPORTED) + ".")
-    verb = _checked_method(method, allow_write)
+    verb = _checked_method(method, allow_write and kind not in READ_ONLY)
     raw_path, inline_query = _checked_path(path)
     query_text = _query_text(inline_query, query)
     content, content_type = _content(json_body, body)
@@ -210,7 +222,9 @@ async def request(
             "The owner has to give the connector the address of the system itself.",
         )
     url = _target_url(target, raw_path, query_text)
-    send_headers = _request_headers(headers, target.auth_headers, default_content_type=content_type)
+    send_headers = _request_headers(
+        headers, {**target.fixed_headers, **target.auth_headers}, default_content_type=content_type
+    )
     secrets = [*target.secrets, *proxy_secrets(config)]
 
     clients = OutboundClients(config, kind, injected=client, instance_setting=target.instance_proxy)
@@ -257,6 +271,8 @@ def _resolve(config: Any, kind: str) -> _Target | None:
             return None
         return _target(kind, base_url, {"Authorization": f"Bearer {token}"}, None, [token])
 
+    # What the connector sends besides its sign-in; HEET alone has any.
+    fixed: dict[str, str] = {}
     if kind in ("jira", "confluence"):
         # A row that is switched off is not the assistant's either.
         rows = [row for row in (section.get("instances") or []) if isinstance(row, dict) and row.get("enabled") is not False]
@@ -276,7 +292,14 @@ def _resolve(config: Any, kind: str) -> _Target | None:
         username = str(instance.get("username") or "").strip()
         token = str(instance.get("token") or "").strip()
         password = str(instance.get("password") or "").strip()
-        if kind == "splunk":
+        if kind == "heet":
+            # HEET takes its token bare, with no scheme word in front of it,
+            # and wants the caller named beside it: the request its Test
+            # button sends (runtime_profile_test_service._test_heet) and the
+            # heet CLI sends. A row without a token goes unsigned, as there.
+            auth = {"Authorization": token} if token else {}
+            fixed = {"application-name": str(instance.get("application_name") or "").strip() or HEET_DEFAULT_APPLICATION_NAME}
+        elif kind == "splunk":
             if token:
                 auth = {"Authorization": f"Bearer {token}"}
             elif username and password:
@@ -298,16 +321,24 @@ def _resolve(config: Any, kind: str) -> _Target | None:
         auth,
         str(setting).strip() or None if setting is not None else None,
         [str(instance.get("token") or "").strip(), str(instance.get("password") or "").strip()],
+        fixed,
     )
 
 
-def _target(kind: str, base_url: str, auth: dict[str, str], instance_proxy: str | None, secrets: list[str]) -> _Target:
+def _target(
+    kind: str,
+    base_url: str,
+    auth: dict[str, str],
+    instance_proxy: str | None,
+    secrets: list[str],
+    fixed: dict[str, str] | None = None,
+) -> _Target:
     known = [secret for secret in secrets if secret]
     for value in auth.values():
         known.append(value)
         # "Basic <base64>" / "Bearer <token>": the part after the scheme is the credential.
         known.append(value.split(" ", 1)[-1])
-    return _Target(kind, base_url, dict(auth), instance_proxy, tuple(dict.fromkeys(known)))
+    return _Target(kind, base_url, dict(auth), dict(fixed or {}), instance_proxy, tuple(dict.fromkeys(known)))
 
 
 def _clean_base_url(raw: Any) -> str | None:

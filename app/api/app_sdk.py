@@ -72,7 +72,13 @@ from app.services.apps.executions import (
     estimate_tokens,
     record_execution,
 )
-from app.services.apps.names import APP_CONNECTOR_TYPES, APP_IMAGE_ANALYSIS, DISABLED_OWNER_INACTIVE, has_capability
+from app.services.apps.names import (
+    APP_CONNECTOR_TYPES,
+    APP_IMAGE_ANALYSIS,
+    APP_READ_ONLY_CONNECTOR_TYPES,
+    DISABLED_OWNER_INACTIVE,
+    has_capability,
+)
 from app.services.apps.rate_limit import sdk_rate_limiter
 from app.services.apps.visitor import HEADER as VISITOR_HEADER
 from app.services.apps.visitor import visitor_user_id
@@ -345,7 +351,8 @@ def _enabled_connectors(app: App, config: dict) -> list[dict]:
             continue
         described = connector_proxy.describe(config, kind)
         if described is not None:
-            found.append({"type": kind, "base_url": described["base_url"], "write": kind in write})
+            may_write = kind in write and kind not in APP_READ_ONLY_CONNECTOR_TYPES
+            found.append({"type": kind, "base_url": described["base_url"], "write": may_write})
     return found
 
 

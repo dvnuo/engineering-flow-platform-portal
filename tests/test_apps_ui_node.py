@@ -1144,6 +1144,53 @@ def test_turning_image_analysis_on_asks_first_and_saves_it_in_the_connectors_lis
     assert out["checked"] is True and out["toasts"] == []
 
 
+def test_heet_is_a_connector_an_app_can_only_read_so_it_has_no_write_box():
+    out = _page(
+        r"""
+  const box = new FakeNode("detail");
+  CAPABILITIES_DRAWN
+  const settings = (call) => /\/api\/apps\/settings$/.test(call.url);
+  await open(box, "A", "settings", settings);
+  // Before the Portal said which connectors are read-only: the page's own list.
+  const first = drawn();
+  const before = [first.indexOf('data-app-connector="heet"') >= 0, first.indexOf('data-app-connector-write="heet"') >= 0];
+  answer(pending("GET", "/api/apps/settings")[0], 200, {
+    visibilities: ["private"], connector_types: ["jira", "heet"], read_only_connector_types: ["heet"], capability_types: [],
+  });
+  await drain();
+  const html = drawn();
+  out = {
+    before: before,
+    row: html.indexOf('data-app-connector="heet"') >= 0,
+    write: html.indexOf('data-app-connector-write="heet"') >= 0,
+    note: html.indexOf("Read-only for apps") >= 0,
+    jira: html.indexOf('data-app-connector-write="jira"') >= 0,
+  };
+""".replace("CAPABILITIES_DRAWN", CAPABILITIES_DRAWN)
+    )
+    assert out == {"before": [True, False], "row": True, "write": False, "note": True, "jira": True}
+
+
+def test_turning_heet_on_says_that_visitors_read_with_the_owners_own_token():
+    out = _page(
+        r"""
+  const box = new FakeNode("detail");
+  await open(box, "A", "settings");
+  const input = el({ "data-app-connector": "heet" }, { checked: true });
+  fire("change", input);
+  await settle();
+  out = { title: dialogs[0].opts.title, message: dialogs[0].opts.message, confirm: dialogs[0].opts.confirmText, saved: sent("PATCH", "/api/apps/A").length };
+"""
+    )
+    assert out == {
+        "title": "Let App A use HEET?",
+        "message": "Visitors will read HEET with your own HEET token: everything it lets you see, records about people included.",
+        "confirm": "Turn on",
+        # Nothing is saved before the owner said yes.
+        "saved": 0,
+    }
+
+
 def test_turning_image_analysis_off_saves_at_once_holds_the_switch_and_says_when_it_failed():
     out = _page(
         r"""

@@ -54,6 +54,7 @@ from app.services.apps.manifest import DESCRIPTION_MAX_LENGTH, NAME_MAX_LENGTH, 
 from app.services.apps.names import (
     APP_CAPABILITY_TYPES,
     APP_CONNECTOR_TYPES,
+    APP_READ_ONLY_CONNECTOR_TYPES,
     APP_ENABLED_TYPES,
     APP_VISIBILITIES,
     DESIRED_RUNNING,
@@ -176,7 +177,8 @@ def check_connector_types(value: Any, *, writable: bool = False) -> list[str]:
     The proxied connectors and the capabilities (app/services/apps/names.py).
     With ``writable`` the list is the one of what the app may write to
     (``apps.connectors_write``), which holds proxied connectors only: a
-    capability has nothing to write to and is refused there.
+    capability has nothing to write to and is refused there, and so is a
+    connector an app may only read (``APP_READ_ONLY_CONNECTOR_TYPES``).
     """
     if value is None:
         return []
@@ -185,7 +187,7 @@ def check_connector_types(value: Any, *, writable: bool = False) -> list[str]:
     chosen: list[str] = []
     for item in value:
         name = str(item or "").strip().lower()
-        if writable and name in APP_CAPABILITY_TYPES:
+        if writable and (name in APP_CAPABILITY_TYPES or name in APP_READ_ONLY_CONNECTOR_TYPES):
             raise AppValidationError(N_("{name} is not a connector an app can write to."), code="connector_not_writable", name=name)
         if name not in (APP_CONNECTOR_TYPES if writable else APP_ENABLED_TYPES):
             raise AppValidationError(N_("{name} is not a connector an app can use."), code="connector_unknown", name=name or "(empty)")
@@ -473,7 +475,11 @@ class AppService:
             write_connectors = check_connector_types(connectors_write, writable=True)
         # A connector the app may write to is one it may call, and a proxied one.
         new["connectors_enabled"] = enabled_connectors
-        new["connectors_write"] = [item for item in write_connectors if item in enabled_connectors and item in APP_CONNECTOR_TYPES]
+        new["connectors_write"] = [
+            item
+            for item in write_connectors
+            if item in enabled_connectors and item in APP_CONNECTOR_TYPES and item not in APP_READ_ONLY_CONNECTOR_TYPES
+        ]
         if daily_credits is not UNSET:
             new["daily_credits"] = _check_budget(daily_credits, whole=False)
         if daily_tokens is not UNSET:

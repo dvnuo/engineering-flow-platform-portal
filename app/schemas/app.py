@@ -346,6 +346,8 @@ class AppSettingsResponse(BaseModel):
     # The proxied connectors an owner may turn on (each with a write switch), and what an
     # owner may turn on besides them: both go into ``connectors_enabled`` (app/services/apps/names.py).
     connector_types: list[str]
+    # Those of them an app may only read: no write switch is offered for one.
+    read_only_connector_types: list[str]
     capability_types: list[str]
     visibilities: list[str]
     app_types: list[str]
