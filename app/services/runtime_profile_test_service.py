@@ -1,12 +1,14 @@
 import asyncio
 import base64
+import json
 import socket
 import ssl
+from datetime import datetime, timedelta, timezone
 from urllib.parse import unquote, urlparse
 
 import httpx
 
-from app.schemas.runtime_profile import PGSQL_DEFAULT_PORT
+from app.schemas.runtime_profile import HEET_DEFAULT_APPLICATION_NAME, PGSQL_DEFAULT_PORT
 from app.services import connector_http
 from app.services.ai_platform_config import (
     IMAGE_ANALYSIS_SECTION,
@@ -64,6 +66,8 @@ class RuntimeProfileTestService:
             return await self._test_nexus(config)
         if target == "splunk":
             return await self._test_splunk(config)
+        if target == "heet":
+            return await self._test_heet(config)
         if target == "pgsql":
             return await self._test_pgsql(config)
         if target == "llm":
@@ -202,6 +206,44 @@ class RuntimeProfileTestService:
         count = len(data) if isinstance(data, list) else 0
         mode = "authenticated" if headers else "anonymous"
         return True, f"Nexus connection OK for {name} ({mode}): {count} repositories visible."
+
+    async def _test_heet(self, config: dict) -> tuple[bool, str]:
+        heet_cfg = config.get("heet") if isinstance(config.get("heet"), dict) else {}
+        if not bool(heet_cfg.get("enabled")):
+            return False, "HEET test requires heet.enabled=true."
+        instance = self._default_instance(heet_cfg)
+        base_url = str((instance or {}).get("url") or "").strip().rstrip("/")
+        if not instance or not base_url:
+            return False, "No usable HEET instance found. Provide the API URL and a token."
+
+        # HEET takes the token bare, with no Bearer in front of it, and wants
+        # the caller named beside it. The heet CLI sends the same two headers
+        # (engineering-flow-platform-tools internal/heet/client.go); keep the
+        # two the same, or the token a member's Test proved is not what the
+        # assistant sends.
+        token = str(instance.get("token") or "").strip()
+        application_name = str(instance.get("application_name") or "").strip() or HEET_DEFAULT_APPLICATION_NAME
+        headers = {"Accept": "application/json", "application-name": application_name}
+        if token:
+            headers["Authorization"] = token
+        choice, plan = self._egress(config, "heet", hostname_of(base_url), instance.get("proxy"))
+        ok, message, _ = await self._http_request(
+            method="GET",
+            url=f"{base_url}/update-status",
+            headers=headers,
+            timeout=15.0,
+            client_kwargs=self._client_kwargs(choice, plan),
+        )
+        expiry = heet_token_expiry(token)
+        if not ok:
+            if expiry is not None and expiry <= datetime.now(timezone.utc):
+                message += f" The token expired on {_hong_kong_time(expiry)}; paste a new one."
+            return False, message + self._path_text(choice, "HEET")
+        name = self._instance_label(instance, base_url)
+        if not token:
+            return True, f"HEET reachable for {name}, but no token is set (anonymous access)."
+        valid_until = f" The token is valid until {_hong_kong_time(expiry)}." if expiry is not None else ""
+        return True, f"HEET connection OK for {name}.{valid_until}"
 
     async def _test_splunk(self, config: dict) -> tuple[bool, str]:
         splunk_cfg = config.get("splunk") if isinstance(config.get("splunk"), dict) else {}
@@ -749,3 +791,31 @@ class RuntimeProfileTestService:
             return False, f"HTTP {response.status_code}: {detail}", data
 
         return True, "ok", data
+
+
+def heet_token_expiry(token: str) -> datetime | None:
+    """When a HEET token stops working, read from the token itself.
+
+    A HEET token is a JWT; its ``exp`` claim is read without verifying
+    anything, only to tell the member when to paste a new one. None for a
+    token that is not a JWT or names no expiry.
+    """
+    text = str(token or "").strip()
+    if text[:7].lower() == "bearer ":
+        text = text[7:].strip()
+    parts = text.split(".")
+    if len(parts) != 3:
+        return None
+    try:
+        payload = parts[1] + "=" * (-len(parts[1]) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(payload.encode("ascii")))
+        seconds = float(claims.get("exp"))
+        if seconds <= 0:
+            return None
+        return datetime.fromtimestamp(seconds, tz=timezone.utc)
+    except (ValueError, TypeError, AttributeError, OverflowError, OSError):
+        return None
+
+
+def _hong_kong_time(moment: datetime) -> str:
+    return moment.astimezone(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M") + " HKT"

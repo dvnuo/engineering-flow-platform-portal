@@ -7,7 +7,7 @@ in the owner's effective settings
 - ``llm_gateway``: a text completion on the owner's model provider (GitHub
   Copilot or AI Platform).
 - ``connector_proxy``: one HTTP request to one of the owner's connectors (Jira,
-  Confluence, GitHub, Jenkins, Nexus, Splunk) with the connector's credentials.
+  Confluence, GitHub, Jenkins, Nexus, Splunk, HEET) with the connector's credentials.
 - ``image_analysis``: a question about one to four images, answered by the
   model of the owner's Image analysis connector (AI Platform).
 

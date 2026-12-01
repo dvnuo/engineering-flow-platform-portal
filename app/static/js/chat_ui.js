@@ -18364,7 +18364,7 @@ const managedSettingsActionSelector = "[data-settings-action]";
 // because the connector templates wrap the same text with t() (web.py marks
 // TROUBLESHOOTING_CARD_PLACEHOLDERS with N_), so every place that shows one
 // translates it with tv().
-const INSTANCE_GROUP_LABELS = { "jira": "Jira", "confluence": "Confluence", "jenkins": "Jenkins", "aws_accounts": "AWS account", "aws_eks_clusters": "EKS cluster", "nexus": "Nexus", "splunk": "Splunk", "pgsql": "PostgreSQL", "proxy": "Proxy" };
+const INSTANCE_GROUP_LABELS = { "jira": "Jira", "confluence": "Confluence", "jenkins": "Jenkins", "aws_accounts": "AWS account", "aws_eks_clusters": "EKS cluster", "nexus": "Nexus", "splunk": "Splunk", "pgsql": "PostgreSQL", "heet": "HEET", "proxy": "Proxy" };
 
 // The regions a profile may name, offered in every region dropdown (account
 // rows, the section default, EKS private-endpoint rows). Must stay equal to
@@ -18453,6 +18453,12 @@ const INSTANCE_GROUP_PLACEHOLDERS = {
     "database": "Database",
     "username": "Username (read-only role)",
     "password": "Password"
+  },
+  "heet": {
+    "name": "Name",
+    "url": "API URL (e.g. https://api.heet.example.com)",
+    "token": "HEET token",
+    "application_name": "Application name; blank means efp"
   }
 };
 
@@ -18462,7 +18468,8 @@ const INSTANCE_GROUP_PLACEHOLDERS = {
 const INSTANCE_GROUP_CARD_ROWS = {
   "nexus": [["name", "url"], ["username", "password"], ["token", ""]],
   "splunk": [["name", "url"], ["username", "password"], ["token", "default_index"], ["default_earliest", "max_results"], ["app", "owner"]],
-  "pgsql": [["name", "host"], ["port", "database"], ["username", "password"]]
+  "pgsql": [["name", "host"], ["port", "database"], ["username", "password"]],
+  "heet": [["name", "url"], ["token", "application_name"]]
 };
 
 const INSTANCE_GROUP_FIELD_SPECS = {
@@ -19079,6 +19086,7 @@ function initializeManagedSettingsRoot(root) {
   normalizeInstanceInputs(root, "nexus");
   normalizeInstanceInputs(root, "splunk");
   normalizeInstanceInputs(root, "pgsql");
+  normalizeInstanceInputs(root, "heet");
   normalizeInstanceInputs(root, "proxy");
   refreshProxyOptions(root);
   window.initPasswordToggles(root);

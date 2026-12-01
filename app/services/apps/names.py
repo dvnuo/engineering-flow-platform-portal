@@ -41,7 +41,12 @@ RELEASE_ACTIVE_STATUSES = (RELEASE_QUEUED, RELEASE_RUNNING)
 #   owner's connectors. There is no address an app could call and nothing to
 #   write to, so a capability is never listed among an app's connectors, is
 #   never proxied and never has a write flag.
-APP_CONNECTOR_TYPES = ("jira", "confluence", "github", "jenkins", "nexus", "splunk")
+APP_CONNECTOR_TYPES = ("jira", "confluence", "github", "jenkins", "nexus", "splunk", "heet")
+# The proxied connectors an app may only ever read: HEET, which nothing in the
+# platform writes to (its CLI sends GET alone). Such a connector is never in
+# ``apps.connectors_write`` and has no write switch. Held equal to
+# ``connector_proxy.READ_ONLY``, which refuses the request itself.
+APP_READ_ONLY_CONNECTOR_TYPES = ("heet",)
 # Image analysis (section 9.4): questions about images, answered by the model
 # of the owner's Image analysis connector.
 APP_IMAGE_ANALYSIS = "image_analysis"

@@ -39,7 +39,7 @@ order: 10
 ## Connection and connector topics
 
 `connect-<section>.md` (llm, image_analysis, jira, confluence, github, jenkins,
-nexus, splunk, pgsql, mobile, aws, proxy, git) and `<connector>-connector.md`
+nexus, heet, splunk, pgsql, mobile, aws, proxy, git) and `<connector>-connector.md`
 (local-bridge) hold the long-form
 guide for a connector. Their title, summary, setup
 steps, setup link and troubleshooting lines come from

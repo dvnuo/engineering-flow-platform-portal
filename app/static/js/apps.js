@@ -1606,7 +1606,12 @@
   // in one cut (appendLogLines).
   const LOG_TRIM_LINES = 500;
   const LOG_RECONNECT_MS = 5000;
-  const CONNECTOR_NAMES = { jira: "Jira", confluence: "Confluence", github: "GitHub", jenkins: "Jenkins", nexus: "Nexus", splunk: "Splunk" };
+  const CONNECTOR_NAMES = { jira: "Jira", confluence: "Confluence", github: "GitHub", jenkins: "Jenkins", nexus: "Nexus", splunk: "Splunk", heet: "HEET" };
+  // The connectors an app may only read, until the Portal says which they are
+  // (read_only_connector_types of /api/apps/settings). No "May write" beside
+  // one (app/services/apps/names.py: APP_READ_ONLY_CONNECTOR_TYPES).
+  const HEET = "heet";
+  const READ_ONLY_CONNECTORS = [HEET];
   // What an owner may turn on besides those connectors. It is kept in the
   // same list (connectors_enabled), but it is not a system the app calls:
   // the Portal does it for the app with one of the owner's connectors, so
@@ -3041,6 +3046,13 @@
     return t("Visitors will read these systems with the account of {owner}'s connector.", { owner: ownerName(page.app) });
   }
 
+  // HEET is signed with a member's own token, not a shared account: what
+  // the app's visitors read is what that member may see.
+  function heetWarning() {
+    if (page.app.is_owner) return t("Visitors will read HEET with your own HEET token: everything it lets you see, records about people included.");
+    return t("Visitors will read HEET with {owner}'s own HEET token: everything it lets them see, records about people included.", { owner: ownerName(page.app) });
+  }
+
   function imageAnalysisWarning() {
     if (page.app.is_owner) return t("Images that visitors give this app are read with the account of your Image analysis connector, and each call counts against the app's daily limit.");
     return t("Images that visitors give this app are read with the account of {owner}'s Image analysis connector, and each call counts against the app's daily limit.", { owner: ownerName(page.app) });
@@ -3133,16 +3145,22 @@
     const capabilities = (Array.isArray(settings.capability_types) ? settings.capability_types : Object.keys(CAPABILITIES)).filter(isCapability);
     const enabled = manage.connectors_enabled || [];
     const writable = manage.connectors_write || [];
+    const readOnly = Array.isArray(settings.read_only_connector_types) ? settings.read_only_connector_types : READ_ONLY_CONNECTORS;
     const credits = manage.daily_credits === null || manage.daily_credits === undefined ? manage.default_daily_credits : manage.daily_credits;
     const tokens = manage.daily_tokens === null || manage.daily_tokens === undefined ? manage.default_daily_tokens : manage.daily_tokens;
     const rows = types.map(function (type) {
       const on = enabled.indexOf(type) >= 0;
       const name = connectorName(type);
+      // A connector an app can only read says so where the others have their
+      // "May write" box.
+      const canWrite = readOnly.indexOf(type) < 0;
       return (
         '<div class="portal-app-switch-row">' +
-        '<div class="portal-app-switch-copy"><strong>' + esc(name) + "</strong></div>" +
-        '<label class="portal-checkbox-row" title="' + esc(t("Without this the app can only read: GET and HEAD")) + '"><input type="checkbox" data-app-connector-write="' + esc(type) + '"' +
-        (writable.indexOf(type) >= 0 ? " checked" : "") + (on ? "" : " disabled") + " /><span>" + esc(t("May write")) + "</span></label>" +
+        '<div class="portal-app-switch-copy"><strong>' + esc(name) + "</strong>" + (canWrite ? "" : "<small>" + esc(t("Read-only for apps")) + "</small>") + "</div>" +
+        (canWrite
+          ? '<label class="portal-checkbox-row" title="' + esc(t("Without this the app can only read: GET and HEAD")) + '"><input type="checkbox" data-app-connector-write="' + esc(type) + '"' +
+            (writable.indexOf(type) >= 0 ? " checked" : "") + (on ? "" : " disabled") + " /><span>" + esc(t("May write")) + "</span></label>"
+          : "") +
         '<label class="toggle-switch" aria-label="' + esc(t("Let the app use {name}", { name: name })) + '"><input type="checkbox" data-app-connector="' + esc(type) + '"' + (on ? " checked" : "") +
         ' /><span class="toggle-slider"></span></label>' +
         "</div>"
@@ -3483,6 +3501,7 @@
         // Image analysis is switched in the same list, and is no system the
         // app reads: it is warned about in its own words.
         if (type === IMAGE_ANALYSIS) question.message = imageAnalysisWarning();
+        if (type === HEET) question.message = heetWarning();
       }
     } else {
       const type = input.dataset.appConnectorWrite;

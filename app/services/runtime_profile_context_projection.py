@@ -27,6 +27,7 @@ PORTAL_RUNTIME_PROFILE_SECTIONS = (
     "nexus",
     "splunk",
     "pgsql",
+    "heet",
     "mobile-auto",
     "git",
     "debug",
@@ -68,7 +69,11 @@ RUNTIME_PROFILE_CLI_TOOL_INSTRUCTIONS = (
     "and pgsql for PostgreSQL (`pgsql schema tables --json`, "
     "`pgsql query --sql \"select ...\" --limit 200 --json`; "
     "`pgsql exec` applies statements that change data when the PostgreSQL connector's access is read-write; with the default read-only access the CLI refuses every write with read_only_mode, which is a final answer to report, and with read-write access whether a write succeeds is decided by the database role and endpoint the connector configures, not by the CLI). "
-    "For every nexus, splunk, and pgsql command add --json and use --instance when several instances are configured. "
+    "Use heet for HEET engineering metrics (applications, changes and releases, pipelines, pods, people, code contributions, code assistant usage, costs): "
+    "find an endpoint with `heet api list --search <words> --json` (or `heet api tags --json`), read its parameters with `heet api describe <operation> --json`, "
+    "then call it with `heet api get <path> --query key=value --json`; never guess a path or a parameter, narrow large results with the endpoint's own filters, "
+    "and pass `--output <file>` to keep a whole response that `--limit` cuts. "
+    "For every nexus, splunk, pgsql, and heet command add --json and use --instance when several instances are configured. "
     "Run write operations with --dry-run before executing them. Use --yes only for destructive "
     "operations after the user explicitly confirms. Credentials come from the user's Portal connectors and are applied in "
     "the runtime container through CLIs or environment variables; if a CLI returns auth_failed, tell the user which "
@@ -240,6 +245,7 @@ def _has_enabled_external_cli_config(config: dict[str, Any]) -> bool:
         or _has_enabled_jenkins_config(config)
         or _has_enabled_instance_section(config, "nexus")
         or _has_enabled_instance_section(config, "splunk")
+        or _has_enabled_instance_section(config, "heet")
         or _has_enabled_pgsql_config(config)
         or _has_enabled_mobile_config(config)
         or _has_enabled_github_config(config)

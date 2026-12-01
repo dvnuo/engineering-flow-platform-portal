@@ -429,6 +429,15 @@ SETTINGS_CONNECTORS: tuple[ConnectorSpec, ...] = (
         test_targets=("nexus",),
     ),
     _settings_connector(
+        "heet",
+        "HEET",
+        "Code & delivery",
+        N_("Look up engineering metrics in HEET: applications, changes and releases, pipelines, people and code contributions."),
+        icon="gauge",
+        state_of=_instances_state("heet"),
+        test_targets=("heet",),
+    ),
+    _settings_connector(
         "aws",
         "AWS",
         "Cloud & data",

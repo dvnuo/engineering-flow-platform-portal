@@ -85,6 +85,7 @@ from app.services.apps.host_state import host_state
 from app.services.apps.names import (
     APP_CAPABILITY_TYPES,
     APP_CONNECTOR_TYPES,
+    APP_READ_ONLY_CONNECTOR_TYPES,
     APP_TYPES,
     APP_VISIBILITIES,
     RESERVED_SLUGS,
@@ -364,6 +365,7 @@ def get_apps_settings(user=Depends(get_current_user), db: Session = Depends(get_
         default_daily_credits=apps_settings.default_daily_credits(),
         default_daily_tokens=apps_settings.default_daily_tokens(),
         connector_types=list(APP_CONNECTOR_TYPES),
+        read_only_connector_types=list(APP_READ_ONLY_CONNECTOR_TYPES),
         capability_types=list(APP_CAPABILITY_TYPES),
         visibilities=[item for item in APP_VISIBILITIES if item != "anyone" or apps_settings.anyone_enabled()],
         app_types=list(APP_TYPES),

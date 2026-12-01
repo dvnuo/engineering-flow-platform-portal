@@ -108,6 +108,18 @@ CONNECTION_GUIDANCE: dict[str, dict[str, Any]] = {
         "help_label": None,
         "user_fields": ["username", "token"],
     },
+    "heet": {
+        "title": N_("Connect HEET"),
+        "summary": N_("Lets the assistant look up engineering metrics in HEET: applications, changes and releases, pipelines, people and code contributions. Read-only."),
+        "steps": [
+            N_("Enter the address of the HEET API, for example https://api.heet.example.com."),
+            N_("Paste your HEET token exactly as HEET issued it, with nothing in front of it."),
+            N_("Optionally give the name the assistant should present to HEET; blank means efp."),
+        ],
+        "help_url": None,
+        "help_label": None,
+        "user_fields": ["token"],
+    },
     "splunk": {
         "title": N_("Connect Splunk"),
         "summary": N_("Lets the assistant run searches over your logs when it troubleshoots. Read-only."),

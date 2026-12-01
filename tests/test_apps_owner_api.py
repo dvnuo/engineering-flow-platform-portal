@@ -851,7 +851,9 @@ def test_settings(harness):
     assert body["public_base_url"] == "https://app.example.com"
     assert body["anyone_enabled"] is False and body["visibilities"] == ["private", "public", "platform"]
     assert body["github_host"] == "github.com" and body["service_account"] == "efp-bot"
-    assert body["connector_types"] == ["jira", "confluence", "github", "jenkins", "nexus", "splunk"]
+    assert body["connector_types"] == ["jira", "confluence", "github", "jenkins", "nexus", "splunk", "heet"]
+    # Those of them an app may only read: the page offers no write switch for one.
+    assert body["read_only_connector_types"] == ["heet"]
     # What an owner may turn on besides the connectors: no address, no write switch.
     assert body["capability_types"] == ["image_analysis"]
     assert body["app_types"] == ["fastapi", "flask", "streamlit", "gradio", "command", "static"]

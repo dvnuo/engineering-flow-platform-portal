@@ -152,9 +152,12 @@ is off until you turn it on under **Settings**, and each asks you first:
   may slow down your own chats.* Every call runs on your own model provider,
   whoever the visitor is, up to a daily limit of credits and tokens. Once the
   limit is reached, calls are refused until the next day (UTC).
-- **Connectors** (Jira, Confluence, GitHub, Jenkins, Nexus, Splunk).
+- **Connectors** (Jira, Confluence, GitHub, Jenkins, Nexus, Splunk, HEET).
   *Visitors will read these systems with your connector's account.* A
-  connector is read-only unless you also allow writing.
+  connector is read-only unless you also allow writing. HEET differs in two
+  ways: it is signed with your own HEET token, so visitors read everything
+  that token lets you see, records about people included; and an app can
+  only ever read it, so it has no **May write** box.
 - **Image analysis.** *Images that visitors give this app are read with the
   account of your Image analysis connector, and each call counts against the
   app's daily limit.* The app asks one question about one to four images

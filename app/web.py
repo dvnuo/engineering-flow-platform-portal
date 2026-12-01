@@ -67,6 +67,7 @@ from app.schemas.runtime_profile import (
     PORT_MIN,
     SPLUNK_MAX_RESULTS_MAX,
     SPLUNK_MAX_RESULTS_MIN,
+    sanitize_runtime_profile_heet_application_name,
     TROUBLESHOOTING_INSTANCE_SECTIONS,
     normalize_aws_account_id,
     normalize_eks_private_endpoint,
@@ -1336,16 +1337,21 @@ TROUBLESHOOTING_INSTANCE_FIELDS = {
     # section's shared settings (PGSQL_SETTINGS_OPTIONS) and the Proxy
     # connector's assignment cover every instance.
     "pgsql": ["enabled", "name", "host", "port", "database", "username", "password"],
+    # HEET signs in with a token alone; the application name is what the
+    # assistant calls itself to HEET.
+    "heet": ["enabled", "name", "url", "token", "application_name"],
 }
 TROUBLESHOOTING_SECTION_LABELS = {
     "nexus": "Nexus",
     "splunk": "Splunk",
     "pgsql": "PostgreSQL",
+    "heet": "HEET",
 }
 TROUBLESHOOTING_REQUIRED_INSTANCE_FIELDS = {
     "nexus": ("url",),
     "splunk": ("url",),
     "pgsql": ("host", "database", "username"),
+    "heet": ("url",),
 }
 TROUBLESHOOTING_INSTANCE_SECRET_FIELDS = frozenset({"password", "token"})
 
@@ -1361,6 +1367,7 @@ TROUBLESHOOTING_CARD_ROWS = {
         ["default_earliest", "max_results"], ["app", "owner"],
     ],
     "pgsql": [["name", "host"], ["port", "database"], ["username", "password"]],
+    "heet": [["name", "url"], ["token", "application_name"]],
 }
 TROUBLESHOOTING_CARD_FIELD_SPECS = {
     "password": {"type": "password"},
@@ -1412,6 +1419,12 @@ TROUBLESHOOTING_CARD_PLACEHOLDERS = {
         "max_results": N_("Max results (1-10000)"),
         "app": N_("App the saved searches live in, e.g. search"),
         "owner": N_("Namespace owner; blank means any"),
+    },
+    "heet": {
+        "name": N_("Name"),
+        "url": N_("API URL (e.g. https://api.heet.example.com)"),
+        "token": N_("HEET token"),
+        "application_name": N_("Application name; blank means efp"),
     },
     "pgsql": {
         "name": N_("Name"),
@@ -2088,6 +2101,13 @@ def _settings_parse_troubleshooting_instances(
             port_text = str(row.get("port") or "").strip()
             if port_text and sanitize_runtime_profile_bounded_int(port_text, PORT_MIN, PORT_MAX) is None:
                 return [], f"{label} instance {name} needs a port between {PORT_MIN} and {PORT_MAX}."
+        if section == "heet":
+            application_name = str(row.get("application_name") or "").strip()
+            if application_name and not sanitize_runtime_profile_heet_application_name(application_name):
+                return [], (
+                    f"{label} instance {name} needs an application name of letters, digits, dots, dashes "
+                    "and underscores (at most 64), or none."
+                )
         if section == "splunk":
             max_results_text = str(row.get("max_results") or "").strip()
             if max_results_text and (
@@ -4473,7 +4493,7 @@ async def agent_files_preview(request: Request, agent_id: str, file_id: str, max
         db.close()
 
 
-_MANAGED_TEST_TARGETS = {"proxy", "llm", "image_analysis", "jira", "confluence", "github", "jenkins", "nexus", "splunk", "pgsql"}
+_MANAGED_TEST_TARGETS = {"proxy", "llm", "image_analysis", "jira", "confluence", "github", "jenkins", "nexus", "splunk", "pgsql", "heet"}
 
 
 def _validate_managed_test_target(target: str) -> str:

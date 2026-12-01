@@ -1442,6 +1442,35 @@ def test_writing_needs_the_owners_leave_for_that_connector(sdk, upstream):
     assert error_of(sdk.post("/connectors/github/request", {"method": "POST", "path": "/x", "json": {}}))["code"] == "method_not_allowed"
 
 
+def test_heet_is_read_with_the_owners_own_token_and_never_written(sdk, upstream):
+    sdk.config["heet"] = {
+        "enabled": True,
+        "instances": [{"name": "main", "url": "https://api.heet.example.test", "token": CONNECTOR_TOKEN, "application_name": "release-desk"}],
+    }
+    # A row that says the app may write to HEET (written by hand: the owner
+    # API refuses it) changes nothing.
+    sdk.change(connectors_enabled=["jira", "heet"], connectors_write=["heet"])
+    heet = {"type": "heet", "base_url": "https://api.heet.example.test", "write": False}
+
+    assert heet in sdk.get("/connectors").json()["connectors"]
+
+    read = sdk.post("/connectors/heet/request", {"method": "GET", "path": "/people/v2", "query": {"level2": "Payments"}})
+    assert read.status_code == 200
+    request = upstream.requests[-1]
+    assert str(request.url) == "https://api.heet.example.test/people/v2?level2=Payments"
+    # The token as HEET issued it, with no scheme word, and the owner's name for the caller.
+    assert request.headers["authorization"] == CONNECTOR_TOKEN
+    assert request.headers["application-name"] == "release-desk"
+    assert CONNECTOR_TOKEN not in read.text
+
+    for method in ("POST", "PUT", "PATCH", "DELETE"):
+        refused = sdk.post("/connectors/heet/request", {"method": method, "path": "/metrics/snapshots", "json": {}})
+        assert refused.status_code == 403, method
+        assert error_of(refused)["code"] == "method_not_allowed"
+    assert len(upstream.requests) == 1
+    assert [(row.status, row.error_code) for row in sdk.executions(connector_type="heet")] == [("succeeded", None)] + [("failed", "method_not_allowed")] * 4
+
+
 def test_a_raw_body_travels_as_bytes_and_bad_base64_is_refused(sdk, upstream):
     sent = sdk.post(
         "/connectors/github/request",

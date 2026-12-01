@@ -415,8 +415,8 @@ def test_image_analysis_is_turned_on_in_the_connectors_list_and_is_never_writabl
     from app.services.apps import names
     from app.services.apps.app_service import check_connector_types
 
-    # The distinction has a name: the six proxied types, and what an app can be given besides them.
-    assert names.APP_CONNECTOR_TYPES == ("jira", "confluence", "github", "jenkins", "nexus", "splunk")
+    # The distinction has a name: the proxied types, and what an app can be given besides them.
+    assert names.APP_CONNECTOR_TYPES == ("jira", "confluence", "github", "jenkins", "nexus", "splunk", "heet")
     assert names.APP_CAPABILITY_TYPES == (names.APP_IMAGE_ANALYSIS,) == ("image_analysis",)
     assert names.APP_ENABLED_TYPES == names.APP_CONNECTOR_TYPES + names.APP_CAPABILITY_TYPES
     assert not set(names.APP_CONNECTOR_TYPES) & set(names.APP_CAPABILITY_TYPES)
@@ -828,3 +828,35 @@ def test_handoff_codes_work_once_for_sixty_seconds():
 )
 def test_next_is_only_ever_a_path_of_the_same_app(value, expected):
     assert safe_app_next("mindmap", value) == expected
+
+
+def test_heet_is_a_connector_an_app_reads_and_never_writes(world):
+    from app.services.apps import names
+    from app.services.apps.app_service import check_connector_types
+
+    assert names.APP_READ_ONLY_CONNECTOR_TYPES == ("heet",)
+    assert set(names.APP_READ_ONLY_CONNECTOR_TYPES) <= set(names.APP_CONNECTOR_TYPES)
+
+    app = world.create()
+    owner = world.users["owner"]
+
+    # On like any other proxied connector.
+    assert world.service.update(app, owner, connectors_enabled=["jira", " HEET "]) == ["connectors_enabled"]
+    assert app.connectors_enabled == ["jira", "heet"] and app.connectors_write == []
+    assert names.proxied_connectors(app.connectors_enabled) == ["jira", "heet"]
+
+    # Never writable: asked for by name it is refused, and nothing is changed.
+    for write in (["heet"], ["jira", "heet"]):
+        with pytest.raises(AppValidationError) as caught:
+            world.service.update(app, owner, connectors_write=write)
+        assert caught.value.code == "connector_not_writable"
+    assert app.connectors_write == []
+    with pytest.raises(AppValidationError):
+        check_connector_types(["heet"], writable=True)
+    assert check_connector_types(["heet", "jira"]) == ["heet", "jira"]
+
+    # A row that says so all the same (written by hand) is put right by the next save.
+    app.connectors_write = ["jira", "heet"]
+    world.db.commit()
+    world.service.update(app, owner, connectors_enabled=["jira", "heet"], name="Release desk")
+    assert app.connectors_write == ["jira"]
