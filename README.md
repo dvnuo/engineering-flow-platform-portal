@@ -25,7 +25,7 @@ See the [full documentation index](docs/README.md) for troubleshooting, screensh
 
 - **Agent Management** - Create, start, stop, delete, share agents
 - **Web Chat UI** - Chat with EFP agents via reverse proxy
-- **Connectors** - One connector per service, set up once and used by all of a member's assistants: the model provider (GitHub Copilot or AI Platform), image analysis, Jira, Confluence, GitHub (with Git commit identity), Jenkins, Nexus, AWS, Splunk, PostgreSQL, BrowserStack, proxy, and the local browser
+- **Connectors** - One connector per service, set up once and used by all of a member's assistants: the model provider (GitHub Copilot or AI Platform), image analysis, Jira, Confluence, GitHub (with Git commit identity), Jenkins, Nexus, HEET, AWS, Splunk, PostgreSQL, BrowserStack, proxy, and the local browser
 - **File Management** - Upload files, preview attachments
 - **Session History** - View past conversations
 - **Usage Tracking** - Monitor agent usage and costs
@@ -332,6 +332,7 @@ The chat model itself is not sent images unless the deployment sets `EFP_CHAT_VI
 ### Service connectors
 - **Jira**, **Confluence**, and **Jenkins** - Multiple named instances and their applicable credentials
 - **Nexus**, **Splunk**, and **PostgreSQL** - Read-only troubleshooting instances (artifact lookups, log searches, schema and query inspection), addressed by name with `--instance`
+- **HEET** - Read-only engineering metrics (applications, changes and releases, pipelines, people, code contributions, code assistant usage), reached with a personal HEET token
 - **GitHub** - Personal access token, plus the Git commit name and email
 - **AWS** - Configured organizational credentials
 - **BrowserStack** - REST/Appium credentials and local-testing options

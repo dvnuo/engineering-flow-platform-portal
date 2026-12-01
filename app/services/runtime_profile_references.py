@@ -20,7 +20,7 @@ from app.schemas.runtime_profile import (
     sanitize_runtime_profile_config_dict,
 )
 
-TROUBLESHOOTING_LABELS = {"nexus": "Nexus", "splunk": "Splunk", "pgsql": "PostgreSQL"}
+TROUBLESHOOTING_LABELS = {"nexus": "Nexus", "splunk": "Splunk", "pgsql": "PostgreSQL", "heet": "HEET"}
 # What a save is refused with when the Image analysis connector is on without
 # its whole account (the text is part of the connector's contract).
 IMAGE_ANALYSIS_ACCOUNT_REQUIRED = "AI Platform username, password, and usercase are required for image analysis."

@@ -26,15 +26,26 @@ ALLOWED_RUNTIME_PROFILE_SECTIONS = {
     "nexus",
     "splunk",
     "pgsql",
+    "heet",
     "mobile-auto",
     "git",
     "debug",
 }
 
-# The troubleshooting CLIs (nexus, splunk, pgsql) share one section
-# shape: an enabled flag, a default instance name and a list of named
-# instances the assistant addresses with --instance.
-TROUBLESHOOTING_INSTANCE_SECTIONS = ("nexus", "splunk", "pgsql")
+# The troubleshooting CLIs (nexus, splunk, pgsql) and heet, the CLI of the
+# engineering metrics service, share one section shape: an enabled flag, a
+# default instance name and a list of named instances the assistant addresses
+# with --instance.
+TROUBLESHOOTING_INSTANCE_SECTIONS = ("nexus", "splunk", "pgsql", "heet")
+
+# What the heet CLI names itself to HEET (the application-name header) when a
+# row does not say; the Portal's Test button sends the same. Keep equal to
+# DefaultApplicationName in engineering-flow-platform-tools
+# (internal/heet/client.go).
+HEET_DEFAULT_APPLICATION_NAME = "efp"
+# A header value: one short word, so nothing a member types can break out of
+# the header it is sent in.
+HEET_APPLICATION_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 PORTAL_MANAGED_FIELD_TREE = {
     "llm": {
@@ -142,6 +153,11 @@ PORTAL_MANAGED_FIELD_TREE = {
         "default_instance": True,
     },
     "splunk": {
+        "enabled": True,
+        "instances": True,
+        "default_instance": True,
+    },
+    "heet": {
         "enabled": True,
         "instances": True,
         "default_instance": True,
@@ -365,8 +381,22 @@ def sanitize_runtime_profile_external_instances(value, *, kind: str) -> list[dic
             )
             if max_results is not None:
                 sanitized_item["max_results"] = max_results
+        if kind == "heet":
+            # HEET signs in with a token and nothing else, so a username or a
+            # password is not kept: the runtime would only have to drop it.
+            sanitized_item.pop("username", None)
+            sanitized_item.pop("password", None)
+            application_name = sanitize_runtime_profile_heet_application_name(item.get("application_name"))
+            if application_name:
+                sanitized_item["application_name"] = application_name
         sanitized_instances.append(sanitized_item)
     return sanitized_instances
+
+
+def sanitize_runtime_profile_heet_application_name(value) -> str:
+    """The name a HEET row gives the caller, or "" for one that is not a name."""
+    cleaned = str(value or "").strip()
+    return cleaned if HEET_APPLICATION_NAME_PATTERN.match(cleaned) else ""
 
 
 # What the splunk CLI accepts for --count, so a typo cannot ask for a million
@@ -481,12 +511,17 @@ def sanitize_runtime_profile_splunk(value) -> dict:
     return sanitize_runtime_profile_named_instance_section(value, kind="splunk")
 
 
+def sanitize_runtime_profile_heet(value) -> dict:
+    return sanitize_runtime_profile_named_instance_section(value, kind="heet")
+
+
 # The Proxy connector: a list of named proxies, the one the pod environment
 # gets (``default``) and which proxy each connector uses (``assignments``:
 # connector type -> proxy name, ``none`` for a direct connection, or absent to
 # follow the default). See MULTI_PROXY_CONNECTOR_PLAN.md.
 PROXY_ASSIGNABLE_CONNECTORS = (
-    "llm", "image_analysis", "jira", "confluence", "github", "jenkins", "nexus", "aws", "splunk", "pgsql", "browserstack",
+    "llm", "image_analysis", "jira", "confluence", "github", "jenkins", "nexus", "heet", "aws", "splunk", "pgsql",
+    "browserstack",
 )
 # Connectors whose tools only read the environment (aws CLI, kubectl, gh,
 # git): they take the default proxy, and the panel shows their row with that
@@ -651,6 +686,7 @@ TROUBLESHOOTING_SECTION_SANITIZERS = {
     "nexus": sanitize_runtime_profile_nexus,
     "splunk": sanitize_runtime_profile_splunk,
     "pgsql": sanitize_runtime_profile_pgsql,
+    "heet": sanitize_runtime_profile_heet,
 }
 
 

@@ -8,6 +8,8 @@ sign-in is verified inside the runtime by `pgsql auth test`.
 """
 import asyncio
 import base64
+import json
+from datetime import datetime, timezone
 
 import httpx
 import pytest
@@ -64,7 +66,7 @@ def test_default_instance_is_the_named_one_else_the_first_usable():
 
 @pytest.mark.parametrize(
     "target,section",
-    [("jenkins", "jenkins"), ("nexus", "nexus"), ("splunk", "splunk"), ("pgsql", "pgsql")],
+    [("jenkins", "jenkins"), ("nexus", "nexus"), ("splunk", "splunk"), ("pgsql", "pgsql"), ("heet", "heet")],
 )
 def test_run_test_dispatches_each_target_and_requires_the_section_enabled(target, section):
     ok, message = _run(RuntimeProfileTestService().run_test(target, {section: {"enabled": False}}))
@@ -576,3 +578,100 @@ def test_pgsql_refuses_a_proxy_it_cannot_tunnel_through():
 )
 def test_no_proxy_patterns_follow_the_tools_http_clients(host, no_proxy, exempt):
     assert RuntimeProfileTestService._no_proxy_exempts(host, no_proxy) is exempt
+
+
+# --------------------------------------------------------------------- heet
+
+
+def _heet_jwt(expires: datetime) -> str:
+    def part(value: dict) -> str:
+        return base64.urlsafe_b64encode(json.dumps(value).encode("utf-8")).decode("ascii").rstrip("=")
+
+    return f"{part({'typ': 'JWT', 'alg': 'none'})}.{part({'sub': '43000001', 'exp': int(expires.timestamp())})}.c2ln"
+
+
+def _heet_config(**instance) -> dict:
+    row = {"name": "main", "url": "https://api.heet.example.test/", **instance}
+    return {"heet": {"enabled": True, "default_instance": "main", "instances": [row]}}
+
+
+def test_heet_reads_the_update_status_with_the_bare_token_and_the_application_name(monkeypatch):
+    seen = _mock_http(monkeypatch, lambda request: httpx.Response(200, json={"status": "COMPLETED"}))
+
+    ok, message = _run(RuntimeProfileTestService().run_test("heet", _heet_config(token="heet-token", application_name="release-desk")))
+
+    assert ok is True, message
+    assert message == "HEET connection OK for main."
+    request = seen[0]
+    assert str(request.url) == "https://api.heet.example.test/update-status"
+    # HEET takes the token as it is: no Bearer, no Basic. The heet CLI sends
+    # the same two headers, so what Test proves is what the assistant uses.
+    assert request.headers["Authorization"] == "heet-token"
+    assert request.headers["application-name"] == "release-desk"
+
+
+def test_heet_names_itself_efp_when_the_row_gives_no_application_name(monkeypatch):
+    seen = _mock_http(monkeypatch, lambda request: httpx.Response(200, json={}))
+
+    ok, _ = _run(RuntimeProfileTestService().run_test("heet", _heet_config(token="heet-token")))
+
+    assert ok is True
+    assert seen[0].headers["application-name"] == "efp"
+
+
+def test_heet_says_when_the_token_runs_out(monkeypatch):
+    _mock_http(monkeypatch, lambda request: httpx.Response(200, json={}))
+    expires = datetime(2031, 12, 1, 8, 0, tzinfo=timezone.utc)
+
+    ok, message = _run(RuntimeProfileTestService().run_test("heet", _heet_config(token=_heet_jwt(expires))))
+
+    assert ok is True
+    # Every member is in Hong Kong, so the time is given there.
+    assert message == "HEET connection OK for main. The token is valid until 2031-12-01 16:00 HKT."
+
+
+def test_heet_reports_a_refused_token_and_that_it_expired_without_printing_it(monkeypatch):
+    _mock_http(monkeypatch, lambda request: httpx.Response(401, text="Unauthorized"))
+    token = _heet_jwt(datetime(2020, 1, 1, 0, 0, tzinfo=timezone.utc))
+
+    ok, message = _run(RuntimeProfileTestService().run_test("heet", _heet_config(token=token)))
+
+    assert ok is False
+    assert message.startswith("HTTP 401: Unauthorized")
+    assert "The token expired on 2020-01-01 08:00 HKT; paste a new one." in message
+    assert token not in message
+
+    # A refusal of a token that names no expiry is reported as it is.
+    ok, message = _run(RuntimeProfileTestService().run_test("heet", _heet_config(token="opaque-token")))
+    assert ok is False and "expired" not in message and "opaque-token" not in message
+
+
+def test_heet_without_a_token_is_reported_as_anonymous(monkeypatch):
+    seen = _mock_http(monkeypatch, lambda request: httpx.Response(200, json={}))
+
+    ok, message = _run(RuntimeProfileTestService().run_test("heet", _heet_config()))
+
+    assert ok is True
+    assert "anonymous" in message
+    assert "Authorization" not in seen[0].headers
+
+
+def test_heet_needs_an_instance_with_a_url():
+    ok, message = _run(RuntimeProfileTestService().run_test("heet", {"heet": {"enabled": True, "instances": [{"name": "main"}]}}))
+    assert ok is False
+    assert "No usable HEET instance" in message
+
+
+@pytest.mark.parametrize(
+    "token",
+    ["", "opaque-token", "a.b", "x.!!!.z", "a." + base64.urlsafe_b64encode(b'{"sub":"1"}').decode("ascii") + ".c"],
+)
+def test_heet_token_expiry_is_none_for_a_token_that_names_none(token):
+    assert test_service_module.heet_token_expiry(token) is None
+
+
+def test_heet_token_expiry_reads_a_bare_or_prefixed_token():
+    expires = datetime(2031, 12, 1, 8, 0, tzinfo=timezone.utc)
+    token = _heet_jwt(expires)
+    assert test_service_module.heet_token_expiry(token) == expires
+    assert test_service_module.heet_token_expiry("Bearer " + token) == expires

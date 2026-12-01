@@ -44,6 +44,7 @@ CONNECTOR_SECTIONS = (
     ("github", "GitHub"),
     ("jenkins", "Jenkins"),
     ("nexus", "Nexus"),
+    ("heet", "HEET"),
     ("aws", "AWS"),
     ("splunk", "Splunk"),
     ("pgsql", "PostgreSQL"),

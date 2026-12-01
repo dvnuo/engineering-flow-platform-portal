@@ -280,6 +280,7 @@ The API is always served. Unconfigured local connectors are listed as disabled (
 | `github` | GitHub | Code & delivery | `github`, `git` | `github`, `git` | `github` |
 | `jenkins` | Jenkins | Code & delivery | `jenkins` | `jenkins` | `jenkins` |
 | `nexus` | Nexus Repository | Code & delivery | `nexus` | `nexus` | `nexus` |
+| `heet` | HEET | Code & delivery | `heet` | `heet` | `heet` |
 | `aws` | AWS | Cloud & data | `aws` | `aws` | – |
 | `splunk` | Splunk | Cloud & data | `splunk` | `splunk` | `splunk` |
 | `pgsql` | PostgreSQL | Cloud & data | `pgsql` | `pgsql` | `pgsql` |
