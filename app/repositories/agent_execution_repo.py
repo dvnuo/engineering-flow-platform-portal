@@ -164,7 +164,6 @@ class AgentExecutionRepository:
             session_id=execution.session_id,
             agent_id=execution.agent_id,
             user_id=execution.owner_user_id or execution.created_by_user_id,
-            runtime_type=execution.runtime_type,
             model=execution.model,
             kind=execution.kind,
         )

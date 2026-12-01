@@ -20,7 +20,7 @@ def _no_catalog():
     catalog_service.reset_catalog_state()
 
 
-def _install_profile(monkeypatch, *, runtime_type="native"):
+def _install_profile(monkeypatch):
     profile = SimpleNamespace(
         id="profile-1",
         revision=7,
@@ -40,7 +40,7 @@ def _install_profile(monkeypatch, *, runtime_type="native"):
         "RuntimeProfileRepository",
         lambda _db: SimpleNamespace(get_by_id=lambda _profile_id: profile),
     )
-    return SimpleNamespace(runtime_profile_id=profile.id, runtime_type=runtime_type)
+    return SimpleNamespace(runtime_profile_id=profile.id)
 
 
 def test_resolve_agent_inference_profile_exposes_capabilities(monkeypatch):
@@ -80,8 +80,6 @@ def test_normalize_and_project_native_request_overrides(monkeypatch):
     metadata = apply_inference_overrides_to_runtime_metadata(
         {"provider": "github_copilot", "runtime_profile": {"config": {"llm": {"provider": "github_copilot"}}}},
         overrides,
-        runtime_type="native",
-        provider="github_copilot",
     )
     assert metadata["model"] == "gpt-6.1-sol"
     assert metadata["reasoning_effort"] == "max"
@@ -91,26 +89,19 @@ def test_normalize_and_project_native_request_overrides(monkeypatch):
     assert metadata["runtime_profile"]["config"]["max_context_tokens"] == 256_000
 
 
-def test_opencode_rejects_context_override_but_projects_model_and_reasoning(monkeypatch):
-    agent = _install_profile(monkeypatch, runtime_type="opencode")
-
-    with pytest.raises(ValueError, match="not supported"):
-        normalize_agent_inference_overrides(object(), agent, {"max_context_tokens": 64_000})
+def test_model_and_reasoning_overrides_reach_the_metadata_as_the_portal_spells_them(monkeypatch):
+    agent = _install_profile(monkeypatch)
 
     overrides = normalize_agent_inference_overrides(
         object(),
         agent,
         {"model_override": "gpt-6-astra", "reasoning_effort": "low"},
     )
-    metadata = apply_inference_overrides_to_runtime_metadata(
-        {},
-        overrides,
-        runtime_type="opencode",
-        provider="github_copilot",
-    )
-    assert metadata["model"] == "github-copilot/gpt-6-astra"
+    metadata = apply_inference_overrides_to_runtime_metadata({}, overrides)
+    # A bare model id stays bare: nothing is rewritten into a provider/model form.
+    assert metadata["model"] == "gpt-6-astra"
     assert metadata["reasoning_effort"] == "low"
-    assert metadata["runtime_profile"]["config"]["llm"]["model"] == "github-copilot/gpt-6-astra"
+    assert metadata["runtime_profile"]["config"]["llm"]["model"] == "gpt-6-astra"
 
 
 def test_rejects_unknown_model_and_context_outside_supported_presets(monkeypatch):

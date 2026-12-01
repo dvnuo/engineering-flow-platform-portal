@@ -26,7 +26,7 @@ from app.models.user import User
 from app.repositories.platform_setting_repo import PlatformSettingRepository
 from app.services import model_catalog_service as svc
 
-# What a native runtime answers on GET /api/models for a Business seat.
+# What a runtime answers on GET /api/models for a Business seat.
 RUNTIME_PAYLOAD = {
     "available": True,
     "source": "catalog",

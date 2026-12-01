@@ -2,7 +2,7 @@
 
 Executions keep what each run cost; the Usage panel needs a day's sums per
 member, model and runtime over a period, and the sums must outlive the rows
-once old executions are pruned. The native runtime also reports Copilot's own
+once old executions are pruned. The runtime also reports Copilot's own
 charge next to its estimate, which is the figure to prefer.
 """
 
@@ -55,7 +55,6 @@ def _execution(db, agent, user, *, created_at, kind="chat", status="succeeded", 
         kind=kind,
         status=status,
         source="portal",
-        runtime_type="native",
         owner_user_id=user.id,
         created_by_user_id=user.id,
         model=model,
@@ -284,8 +283,11 @@ def test_admin_usage_api_is_admin_only_and_exports_csv(monkeypatch):
         assert overview.status_code == 200
         body = overview.json()
         assert body["period_days"] == 7 and len(body["daily"]) == 7
-        for key in ("totals", "by_model", "by_kind", "by_runtime", "top_members", "top_assistants", "quality", "adoption"):
+        for key in ("totals", "by_model", "by_kind", "top_members", "top_assistants", "quality", "adoption"):
             assert key in body, key
+        # One runtime: runs are broken down by kind and model, not by runtime.
+        assert "by_runtime" not in body and "by_runtime" not in body["quality"]
+        assert "by_kind" in body["quality"]
         assert client.get("/api/admin/usage/overview?days=12").status_code == 422
 
         export = client.get("/api/admin/usage/export.csv?days=30")

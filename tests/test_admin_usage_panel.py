@@ -37,8 +37,8 @@ def _seed(db):
     db.refresh(agent)
     now = datetime.utcnow()
     db.add_all([
-        AgentExecution(agent_id=agent.id, kind="chat", status="succeeded", runtime_type="native", owner_user_id=member.id, created_by_user_id=member.id, model="gpt-6.1", input_tokens=1200, output_tokens=300, cached_input_tokens=600, estimated_credits=1.5, actual_credits=1.2, created_at=now - timedelta(hours=1), updated_at=now, started_at=now - timedelta(hours=1), finished_at=now - timedelta(hours=1) + timedelta(seconds=12)),
-        AgentExecution(agent_id=agent.id, kind="async_task", status="failed", runtime_type="native", owner_user_id=member.id, created_by_user_id=member.id, model="gpt-6.1", input_tokens=100, estimated_credits=0.1, terminal_reason="budget_paused", created_at=now - timedelta(days=1), updated_at=now),
+        AgentExecution(agent_id=agent.id, kind="chat", status="succeeded", owner_user_id=member.id, created_by_user_id=member.id, model="gpt-6.1", input_tokens=1200, output_tokens=300, cached_input_tokens=600, estimated_credits=1.5, actual_credits=1.2, created_at=now - timedelta(hours=1), updated_at=now, started_at=now - timedelta(hours=1), finished_at=now - timedelta(hours=1) + timedelta(seconds=12)),
+        AgentExecution(agent_id=agent.id, kind="async_task", status="failed", owner_user_id=member.id, created_by_user_id=member.id, model="gpt-6.1", input_tokens=100, estimated_credits=0.1, terminal_reason="budget_paused", created_at=now - timedelta(days=1), updated_at=now),
         AgentTask(assignee_agent_id=agent.id, source="portal", task_type="agent_async_task", status="done", skill_name="code-review", owner_user_id=member.id, created_at=now - timedelta(days=1), updated_at=now),
     ])
     db.commit()

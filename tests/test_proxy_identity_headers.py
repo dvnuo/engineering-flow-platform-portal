@@ -392,7 +392,6 @@ def test_enrich_chat_payload_portal_user_survives_inference_overrides():
         {"message": "hello"},
         {"runtime_profile_id": "rp-1", "provider": "github_copilot"},
         user=user,
-        runtime_type="native",
         inference_overrides={"reasoning_effort": "high"},
     )
 

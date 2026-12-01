@@ -1170,10 +1170,10 @@ def test_connector_test_runs_offered_target_against_the_posted_form(monkeypatch)
     env = _build_env(monkeypatch)
     seen = {}
 
-    async def _fake_run_test(target, config_payload, runtime_type="native", **kwargs):
+    async def _fake_run_test(target, config_payload, **kwargs):
         seen["target"] = target
         seen["config"] = config_payload
-        seen["runtime_type"] = runtime_type
+        seen["kwargs"] = sorted(kwargs)
         return True, "reachable"
 
     monkeypatch.setattr(web_module.runtime_profile_test_service, "run_test", _fake_run_test)
@@ -1276,12 +1276,9 @@ def test_templates_and_js_include_single_copilot_auth_button_and_api_key_flow():
     llm_tpl = _with_copilot_card(Path("app/templates/partials/connectors/llm.html").read_text(encoding="utf-8"))
     js = Path("app/static/js/chat_ui.js").read_text(encoding="utf-8")
     assert 'name="llm_api_key"' in llm_tpl
-    assert 'llm_oauth_native' not in llm_tpl
-    assert 'llm_oauth_opencode' not in llm_tpl
+    assert 'llm_oauth_' not in llm_tpl
     assert 'data-copilot-auth-status' not in llm_tpl
     assert 'data-copilot-status-text' not in llm_tpl
-    assert 'data-copilot-auth-button="native"' not in llm_tpl
-    assert 'data-copilot-auth-button="opencode"' not in llm_tpl
     assert llm_tpl.count("data-copilot-auth-button") == 1
     assert 'class="space-y-2 hidden" data-copilot-auth-root' in llm_tpl
     assert "Generate a GitHub Copilot token" in llm_tpl

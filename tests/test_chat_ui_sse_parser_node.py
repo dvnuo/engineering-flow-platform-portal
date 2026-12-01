@@ -135,7 +135,7 @@ def test_canonical_snapshot_conversion_node_smoke():
     assert result.returncode == 0, result.stderr
 
 
-def test_opencode_long_task_sse_recovery_markers_are_removed():
+def test_long_task_sse_recovery_markers_are_removed():
     src = SRC.read_text(encoding="utf-8")
     forbidden = [
         "chat_run" + "_already_active",
@@ -144,7 +144,7 @@ def test_opencode_long_task_sse_recovery_markers_are_removed():
         "stream" + "Detached",
         "/active" + "-run",
         # "/api/chat/runs" is deliberately absent from this list: #350 removed the
-        # OpenCode reconnect flow, then #373 reintroduced the path for resumable
+        # old reconnect flow, then #373 reintroduced the path for resumable
         # chat run recovery, which is a different mechanism.
         "Previous message" + " still running",
         "Still running. Reconnecting",

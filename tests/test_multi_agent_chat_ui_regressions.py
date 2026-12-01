@@ -1444,7 +1444,7 @@ renderChatHistory([
   {{
     role: "user",
     id: "u1",
-    content: "Run the OpenCode agent skill\\nOriginal user slash command\\nInstructions:\\nAttached files:\\ncase_id,summary",
+    content: "Run the agent skill\\nOriginal user slash command\\nInstructions:\\nAttached files:\\ncase_id,summary",
     display_content: "/jira-bulk-create-from-csv example: https://jira.company.com/browse/MMGFX-13887",
     attachments: [
       {{ file_id: "file_csv", name: "cases.csv", content_type: "text/csv", size: 123, type: "file", parsed: true }},
@@ -1466,7 +1466,7 @@ const firstUserChipText = firstUserChip.children[1].children.map((part) => part.
 const assistantArticle = appendedRows[1].children[1];
 const secondUserText = appendedRows[2].children[1].children[0].textContent;
 const forbidden = [
-  "Run the OpenCode agent skill",
+  "Run the agent skill",
   "Original user slash command",
   "Instructions:",
   "Attached files:",
@@ -2006,8 +2006,8 @@ console.log(JSON.stringify({{ disabled: dom.sendChatBtn.disabled }}));
     ),
     strict=False,
 )
-def test_start_new_chat_ignores_stale_local_active_request_without_opencode_busy():
-    # OpenCode session status is the source of truth; stale local request state must not trap New Chat.
+def test_start_new_chat_ignores_stale_local_active_request_without_runtime_busy():
+    # The runtime's session status is the source of truth; stale local request state must not trap New Chat.
     node_bin = shutil.which("node")
     if not node_bin:
         pytest.skip("node is not installed; skipping JS helper behavior test")

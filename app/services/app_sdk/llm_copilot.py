@@ -1,9 +1,8 @@
-"""GitHub Copilot, called the way the runtimes call it.
+"""GitHub Copilot, called the way the runtime calls it.
 
-Ported from the native runtime (``efp_runtime/llm/provider.py``:
+Ported from the runtime (``efp_runtime/llm/provider.py``:
 ``GitHubCopilotHTTPTransport``, ``exchange_github_token_for_copilot_token``,
-``_sanitize_copilot_responses_payload``) and the OpenCode adapter
-(``copilot_plugin_auth.py``, ``copilot_proxy.py``):
+``_sanitize_copilot_responses_payload``):
 
 1. The member's GitHub token (``llm.api_key``, a ``ghu_`` token from the
    device flow) is exchanged at ``GET https://api.github.com/copilot_internal/v2/token``

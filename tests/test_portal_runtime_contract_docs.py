@@ -15,19 +15,22 @@ def test_portal_runtime_contract_doc_and_readme_alignment():
     assert ("runtime" + "_v2") not in text
     assert ("runtime" + " v2") not in text
     assert "X-Trace-Id" in text
-    assert "runtime_type" in text
     assert "/home/opencode" not in text
     assert "On-demand repository checkout contract" in text
-    assert "Portal supports two runtime markers: `native` and `opencode`." in text
-    assert "`/api/agents/defaults` returns `default_runtime_type` and a `runtime_types` matrix" in text
-    assert "Missing, blank, or legacy stored runtime markers normalize to `native`" in text
-    assert "Invalid non-empty request values are rejected at request boundaries." in text
-    assert "Switching an existing agent between `native` and `opencode` is allowed." in text
-    assert "`ENABLED_RUNTIME_TYPES` (default `native`)" in text
-    assert "each with an `enabled` flag" in text
-    assert "The target marker must be enabled (`ENABLED_RUNTIME_TYPES`)" in text
-    assert "Both runtimes default to `/workspace`" in text
-    assert "OpenCode-specific state, env, and mount wiring" in text
+    # One runtime: no marker, no matrix, no switching.
+    assert "Portal runs every agent on one runtime" in text
+    assert "(`DEFAULT_AGENT_IMAGE_REPO` / `DEFAULT_AGENT_IMAGE_TAG`)" in text
+    assert "There is no per-agent runtime choice." in text
+    assert "unknown request fields are ignored" in text
+    assert "`/api/agents/defaults` returns the runtime image (`image_repo`, `image_tag`), the workspace mount path (`mount_path`)" in text
+    assert "The workspace mount path defaults to `/workspace`." in text
+    assert "Portal always sets `EFP_RUNTIME_SESSION_ROOT`" in text
+    assert "opencode" not in text.lower()
+    assert "runtime_type" not in text
+    assert "ENABLED_RUNTIME_TYPES" not in text
+    assert "DEFAULT_RUNTIME_TYPE" not in text
+    assert "runtime marker" not in text.lower()
+    assert "both runtimes" not in text.lower()
     assert "multiple Python EFP versions" in text
     assert "advanced runtime/source settings controls" in text
     assert "`GIT_TOKEN` remains initContainer-only" in text
@@ -91,11 +94,16 @@ def test_portal_runtime_contract_doc_and_readme_alignment():
     assert "native runtime clones runtime repo + skill repo via initContainers" not in readme
     assert ("single Python EFP" + " runtime") not in readme
     assert ("no runtime" + " selector") not in readme
-    assert "Portal provisions either the Python EFP native runtime or the OpenCode runtime based on `runtime_type`." in readme
-    assert "`/api/agents/defaults` exposes `default_runtime_type` and the supported `runtime_types` matrix" in readme
-    assert "| `ENABLED_RUNTIME_TYPES` |" in readme
-    assert "Only markers listed in `ENABLED_RUNTIME_TYPES` are offered for new agents" in readme
-    assert "New agents mount `/workspace` by default for both runtimes." in readme
+    assert "Portal provisions the EFP runtime for every agent; there is one runtime and nothing to choose per agent." in readme
+    assert "The runtime image comes from `DEFAULT_AGENT_IMAGE_REPO` / `DEFAULT_AGENT_IMAGE_TAG`." in readme
+    assert "`/api/agents/defaults` exposes the runtime image (`image_repo`, `image_tag`), the workspace mount path" in readme
+    assert "New agents mount `/workspace` by default." in readme
+    assert "opencode" not in readme.lower()
+    assert "runtime_type" not in readme
+    assert "ENABLED_RUNTIME_TYPES" not in readme
+    assert "DEFAULT_RUNTIME_TYPE" not in readme
+    assert "runtime marker" not in readme.lower()
+    assert "both runtimes" not in readme.lower()
     assert "no alternate Python EFP runtime versions" in readme
     assert "no runtime source overlay" in readme
     assert "no runtime/source settings surface" in readme
@@ -110,5 +118,7 @@ def test_portal_runtime_contract_doc_and_readme_alignment():
     assert "Portal-owned profile context" in phase5
     assert "Mobile/BrowserStack" in phase5
     assert "Python EFP runtime" in phase5
+    assert "`EFP_RUNTIME_SESSION_ROOT`, always set" in phase5
+    assert "opencode" not in phase5.lower()
     assert "transport-focused" not in phase5
     assert "summary, revert, and unrevert" in phase5

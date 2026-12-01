@@ -20,7 +20,7 @@ NOON = datetime(2026, 11, 5, 12, 0, 0)
 def _execution(db, agent, user, *, created_at, kind="chat", status="succeeded", model="gpt-6.1", estimated=None, actual=None, tokens=(0, 0)):
     db.add(
         AgentExecution(
-            agent_id=agent.id, kind=kind, status=status, source="portal", runtime_type="native",
+            agent_id=agent.id, kind=kind, status=status, source="portal",
             owner_user_id=user.id, created_by_user_id=user.id, model=model,
             input_tokens=tokens[0], output_tokens=tokens[1], estimated_credits=estimated, actual_credits=actual,
             created_at=created_at, updated_at=created_at, started_at=created_at, finished_at=created_at,

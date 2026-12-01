@@ -508,14 +508,13 @@ def test_assume_role_counts_as_configured_only_with_an_enabled_account(aws_secti
     assert _has_enabled_aws_config({"aws": aws_section}) is expected
 
 
-def test_native_cli_instructions_follow_the_aws_rule_through_the_projection():
+def test_cli_instructions_follow_the_aws_rule_through_the_projection():
     projected = project_canonical_for_runtime(
         {"aws": {"enabled": True, "provider": "assume-role", "accounts": [{"name": "on", "account_id": "818354133892"}]}},
-        "native",
     )
     assert RUNTIME_PROFILE_CLI_TOOL_INSTRUCTIONS in (projected.get("instruction_texts") or [])
 
-    projected = project_canonical_for_runtime({"aws": {"enabled": True, "provider": "assume-role"}}, "native")
+    projected = project_canonical_for_runtime({"aws": {"enabled": True, "provider": "assume-role"}})
     assert "instruction_texts" not in projected
 
 

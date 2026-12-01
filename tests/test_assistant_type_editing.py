@@ -149,7 +149,6 @@ def _render_panel(**overrides):
             self.name = kwargs.get("name", "Business Assistant")
             self.description = kwargs.get("description", "")
             self.icon = kwargs.get("icon", "clipboard-list")
-            self.runtime_type = kwargs.get("runtime_type", "native")
             self.agent_settings_branch = kwargs.get("agent_settings_branch")
             self.skill_branch = kwargs.get("skill_branch")
             self.sort_order = kwargs.get("sort_order", 0)
@@ -158,7 +157,6 @@ def _render_panel(**overrides):
     context = {
         "request": None,
         "assistant_types": [FakeType()],
-        "runtime_types": ["native", "opencode"],
         "icon_choices": ASSISTANT_TYPE_ICONS,
         "default_icon": DEFAULT_ASSISTANT_TYPE_ICON,
         "default_agent_settings_repo_url": "https://x/agents",
@@ -187,7 +185,6 @@ def test_existing_types_render_an_edit_form():
     assert "data-assistant-type-edit-form" in html
     assert "data-assistant-type-toggle-edit" in html
     assert 'name="name"' in html
-    assert 'name="runtime_type"' in html
 
 
 def test_each_type_can_target_a_different_branch_per_repository():
@@ -234,16 +231,11 @@ def test_no_configured_repository_says_so():
     assert "No repository configured" in html
 
 
-def test_engine_select_only_offers_enabled_engines_but_keeps_a_types_current_one():
-    # ENABLED_RUNTIME_TYPES=native: the create form must not offer opencode,
-    # while a type already on opencode keeps it selected so saving another
-    # field cannot silently move the type onto a different engine.
-    html = _render_panel(
-        runtime_types=["native"],
-        assistant_types=[{"id": "legacy", "name": "Legacy", "runtime_type": "opencode"}],
-    )
+def test_a_type_has_no_engine_to_choose():
+    # There is one runtime: neither the summary, the edit form nor the create
+    # form names an engine.
+    html = _render_panel()
 
-    assert html.count('<option value="opencode"') == 1  # only that type's own edit select
-    assert '<option value="opencode" selected>opencode (not enabled)</option>' in html
-    assert html.count('<option value="native"') == 2  # its edit select and the create form
-    assert "native (not enabled)" not in html
+    assert 'name="runtime_type"' not in html
+    assert "Engine" not in html
+    assert ">native<" not in html

@@ -140,7 +140,7 @@ class UsageInsightsService:
             "failure_rate": _ratio(failed, total),
             "by_status": by_status,
             "by_model": _breakdown(E.model, "model"),
-            "by_runtime": _breakdown(E.runtime_type, "runtime_type"),
+            "by_kind": _breakdown(E.kind, "kind"),
             "durations": duration_summary,
             "cache_hit_ratio": _ratio(int(token_row[1]), int(token_row[0])),
             "budget_pauses": budget_pauses,

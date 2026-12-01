@@ -614,7 +614,6 @@
       name: text("name"),
       description: text("description") || null,
       icon: text("icon") || "bot",
-      runtime_type: text("runtime_type") || "native",
       // Empty means "use the configured default", which the API stores as null.
       agent_settings_branch: text("agent_settings_branch") || null,
       skill_branch: text("skill_branch") || null,

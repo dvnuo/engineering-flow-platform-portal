@@ -24,10 +24,10 @@ def profile_secret_name(profile_id: str) -> str:
 
 
 def render_profile_secret_data(profile, config: dict | None = None) -> dict[str, str]:
-    """Render the single runtime-agnostic canonical payload plus the revision.
+    """Render the single canonical payload plus the revision.
 
-    Each runtime applies its own projection (LLM provider/model form, opencode
-    field stripping, native CLI tool instructions) to this config at boot.
+    The runtime applies its boot-time projection (LLM provider/model form,
+    CLI tool instructions) to this config at boot.
     ``config`` is the member's effective settings (their row with the
     connectors in system mode read from the Default connectors); without it
     the row alone is rendered.
@@ -130,7 +130,6 @@ class RuntimeProfileSecretService:
                         agent_id=agent.id,
                         agent_name=agent.name,
                         user_id=agent.owner_user_id,
-                        runtime_type=agent.runtime_type,
                         dedup_window_seconds=ERROR_DEDUP_WINDOW_SECONDS,
                     )
                     logger.warning(

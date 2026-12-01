@@ -11,15 +11,6 @@ from app.i18n import N_
 from app.services.work_visibility import VISIBILITY_PLATFORM, VISIBILITY_PUBLIC, can_see
 from app.config import get_settings
 from app.contracts.llm_catalog import COPILOT_PROVIDER
-from app.contracts.runtime_type import (
-    RUNTIME_TYPE_LABELS,
-    InvalidRuntimeType,
-    normalize_enabled_runtime_types,
-    normalize_runtime_type,
-    normalize_runtime_type_or_default,
-    pick_enabled_runtime_type,
-    require_enabled_runtime_type,
-)
 from app.db import get_db
 from app.deps import get_current_user
 from app.repositories.audit_repo import AuditRepository
@@ -61,17 +52,15 @@ from app.utils.state_machine import can_transition, is_valid_status
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 settings = get_settings()
 logger = logging.getLogger(__name__)
-DEFAULT_NATIVE_RUNTIME_TYPE = "native"
 DEFAULT_RUNTIME_WORKSPACE_PATH = "/workspace"
 
 
 @router.get("/defaults")
 def get_agent_defaults(user=Depends(get_current_user)):
     """Get default configuration for agent creation."""
-    enabled_runtime_types = _enabled_runtime_types()
     return {
-        "image_repo": _native_runtime_image_repo(),
-        "image_tag": _native_runtime_image_tag(),
+        "image_repo": _runtime_image_repo(),
+        "image_tag": _runtime_image_tag(),
         "git_image": settings.default_agent_git_image,
         "default_agent_settings_repo_url": normalize_git_repo_url(settings.default_agent_settings_repo_url),
         "default_agent_settings_branch": settings.default_agent_settings_branch,
@@ -84,29 +73,6 @@ def get_agent_defaults(user=Depends(get_current_user)):
         "cpu": settings.default_agent_cpu,
         "memory": settings.default_agent_memory,
         "mount_path": DEFAULT_RUNTIME_WORKSPACE_PATH,
-        "default_runtime_type": _default_runtime_type_for_defaults(),
-        # Every supported marker stays in the matrix so an existing assistant
-        # on a runtime this Portal no longer offers still displays correctly;
-        # the create wizard only renders the ``enabled`` ones.
-        "enabled_runtime_types": list(enabled_runtime_types),
-        "runtime_types": [
-            {
-                "value": "native",
-                "label": RUNTIME_TYPE_LABELS["native"],
-                "image_repo": _native_runtime_image_repo(),
-                "image_tag": _native_runtime_image_tag(),
-                "default_mount_path": DEFAULT_RUNTIME_WORKSPACE_PATH,
-                "enabled": "native" in enabled_runtime_types,
-            },
-            {
-                "value": "opencode",
-                "label": RUNTIME_TYPE_LABELS["opencode"],
-                "image_repo": _opencode_runtime_image_repo(),
-                "image_tag": _opencode_runtime_image_tag(),
-                "default_mount_path": DEFAULT_RUNTIME_WORKSPACE_PATH,
-                "enabled": "opencode" in enabled_runtime_types,
-            },
-        ],
     }
 
 
@@ -145,7 +111,6 @@ def _record_assistant_failure(db: Session, agent, runtime, *, action: str) -> No
         agent_id=agent.id,
         agent_name=getattr(agent, "name", None),
         user_id=getattr(agent, "owner_user_id", None),
-        runtime_type=getattr(agent, "runtime_type", None),
         dedup_window_seconds=ERROR_DEDUP_WINDOW_SECONDS,
     )
 
@@ -194,60 +159,16 @@ def _validate_agent_type_or_422(agent_type: str | None) -> None:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=N_("agent_type must be one of: workspace, specialist, task"))
 
 
-def _default_agent_image() -> str:
-    return _default_agent_image_for_runtime(DEFAULT_NATIVE_RUNTIME_TYPE)
-
-
-def _normalize_runtime_type(value: str | None, *, allow_default: bool = False) -> str:
-    try:
-        if allow_default:
-            return normalize_runtime_type_or_default(value)
-        return normalize_runtime_type(value)
-    except InvalidRuntimeType as exc:
-        raise ValueError(str(exc)) from exc
-
-
-def _enabled_runtime_types() -> tuple[str, ...]:
-    return normalize_enabled_runtime_types(settings.enabled_runtime_types)
-
-
-def _require_runtime_type_enabled_or_422(runtime_type: str | None) -> str:
-    try:
-        return require_enabled_runtime_type(runtime_type, _enabled_runtime_types())
-    except InvalidRuntimeType as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
-
-
-def _default_runtime_type_from_settings() -> str:
-    """Runtime for a new agent that names none: DEFAULT_RUNTIME_TYPE when it is
-    enabled, otherwise the first enabled marker. An invalid value still raises
-    so create can report the misconfiguration."""
-    raw = (settings.default_runtime_type or "").strip()
-    preferred = _normalize_runtime_type(raw) if raw else DEFAULT_NATIVE_RUNTIME_TYPE
-    return pick_enabled_runtime_type(preferred, _enabled_runtime_types())
-
-
-def _default_runtime_type_for_defaults() -> str:
-    try:
-        return _default_runtime_type_from_settings()
-    except ValueError:
-        return pick_enabled_runtime_type(DEFAULT_NATIVE_RUNTIME_TYPE, _enabled_runtime_types())
-
-
-def _native_runtime_image_repo() -> str:
+def _runtime_image_repo() -> str:
     return (settings.default_agent_image_repo or "").strip()
 
 
-def _native_runtime_image_tag() -> str:
+def _runtime_image_tag() -> str:
     return (settings.default_agent_image_tag or "latest").strip() or "latest"
 
 
-def _opencode_runtime_image_repo() -> str:
-    return (settings.default_opencode_runtime_image_repo or "ghcr.io/dvnuo/efp-opencode-runtime").strip()
-
-
-def _opencode_runtime_image_tag() -> str:
-    return (settings.default_opencode_runtime_image_tag or "1.14.39").strip() or "1.14.39"
+def _default_agent_image() -> str:
+    return f"{_runtime_image_repo()}:{_runtime_image_tag()}"
 
 
 def _ensure_agent_profile_secrets(db: Session, agent) -> int | None:
@@ -268,18 +189,6 @@ def _ensure_agent_profile_secrets(db: Session, agent) -> int | None:
     except Exception:
         logger.exception("failed to ensure runtime profile secret agent_id=%s", getattr(agent, "id", "-"))
     return revision
-
-
-def _runtime_image_parts(runtime_type: str) -> tuple[str, str]:
-    runtime_type = _normalize_runtime_type(runtime_type)
-    if runtime_type == "opencode":
-        return _opencode_runtime_image_repo(), _opencode_runtime_image_tag()
-    return _native_runtime_image_repo(), _native_runtime_image_tag()
-
-
-def _default_agent_image_for_runtime(runtime_type: str) -> str:
-    repo, tag = _runtime_image_parts(runtime_type)
-    return f"{repo}:{tag}"
 
 
 def _resolve_create_skill_repo_url(payload: AgentCreateRequest) -> str | None:
@@ -311,26 +220,15 @@ def _resolve_create_agent_settings_subdir(payload: AgentCreateRequest) -> str | 
     return subdir or None
 
 
-def _resolve_create_runtime_type(payload: AgentCreateRequest) -> str:
-    if "runtime_type" not in payload.model_fields_set:
-        return _default_runtime_type_from_settings()
-    return _normalize_runtime_type(payload.runtime_type)
-
-
-def _resolve_create_image(payload: AgentCreateRequest, runtime_type: str) -> str:
+def _resolve_create_image(payload: AgentCreateRequest) -> str:
     image = (payload.image or "").strip()
-    return image or _default_agent_image_for_runtime(runtime_type)
+    return image or _default_agent_image()
 
 
-def _default_mount_path_for_runtime(runtime_type: str) -> str:
-    _normalize_runtime_type(runtime_type)
-    return DEFAULT_RUNTIME_WORKSPACE_PATH
-
-
-def _resolve_create_mount_path(payload: AgentCreateRequest, runtime_type: str) -> str:
+def _resolve_create_mount_path(payload: AgentCreateRequest) -> str:
     if "mount_path" in payload.model_fields_set and (payload.mount_path or "").strip():
         return payload.mount_path
-    return _default_mount_path_for_runtime(runtime_type)
+    return DEFAULT_RUNTIME_WORKSPACE_PATH
 
 
 # An explicit "" carries the same meaning here as it does in the settings: no
@@ -345,45 +243,6 @@ def _resolve_create_memory(payload: AgentCreateRequest) -> str | None:
     if payload.memory is not None:
         return payload.memory.strip() or None
     return (settings.default_agent_memory or "").strip() or None
-
-
-def _normalize_runtime_type_update_change(agent, changes: dict) -> bool:
-    if "runtime_type" not in changes:
-        return False
-    if changes["runtime_type"] is None:
-        raise ValueError("runtime_type cannot be null")
-    old_runtime_type = _normalize_runtime_type(getattr(agent, "runtime_type", None), allow_default=True)
-    new_runtime_type = _normalize_runtime_type(changes["runtime_type"])
-    if new_runtime_type == old_runtime_type:
-        changes.pop("runtime_type", None)
-        return False
-    changes["runtime_type"] = new_runtime_type
-    return True
-
-
-def _maybe_add_mount_path_switch_for_runtime_change(agent, changes: dict) -> None:
-    if "runtime_type" not in changes:
-        return
-    old_runtime_type = _normalize_runtime_type(getattr(agent, "runtime_type", None), allow_default=True)
-    new_runtime_type = _normalize_runtime_type(changes.get("runtime_type"))
-    if old_runtime_type == new_runtime_type:
-        return
-    current_mount = (getattr(agent, "mount_path", None) or "").strip()
-    old_default_mounts = {_default_mount_path_for_runtime(old_runtime_type), ""}
-    if old_runtime_type == "native":
-        old_default_mounts.add("/root/.efp")
-    if current_mount in old_default_mounts:
-        changes["mount_path"] = _default_mount_path_for_runtime(new_runtime_type)
-
-
-
-def _validate_runtime_type_or_422(runtime_type: str | None) -> None:
-    if runtime_type is None:
-        return
-    try:
-        _normalize_runtime_type(runtime_type)
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
 @router.get("/mine", response_model=list[AgentResponse])
@@ -466,8 +325,8 @@ async def create_agent_simple(
     """Create an assistant from an admin-curated type.
 
     Simple mode asks for a name and a type; everything the runtime needs comes
-    from the type (engine, behavior branch, skill branch) or from Portal
-    configuration (repository URLs) or from the member's own default profile.
+    from the type (behavior branch, skill branch) or from Portal configuration
+    (repository URLs) or from the member's own default profile.
     That is the whole point: someone who has never seen a branch name can still
     end up with a working assistant.
     """
@@ -478,21 +337,9 @@ async def create_agent_simple(
             detail=N_("Assistant type not found or no longer offered"),
         )
 
-    try:
-        require_enabled_runtime_type(assistant_type.runtime_type, _enabled_runtime_types())
-    except InvalidRuntimeType as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=(
-                f"Assistant type '{assistant_type.name}' uses the '{assistant_type.runtime_type}' engine, "
-                "which this Portal does not currently offer for new assistants."
-            ),
-        ) from exc
-
     create_payload = AgentCreateRequest(
         name=payload.name,
         description=assistant_type.description,
-        runtime_type=assistant_type.runtime_type,
         # Branch-only from the type; leaving the URLs unset makes the existing
         # resolvers fall back to the configured defaults.
         agent_settings_branch=assistant_type.agent_settings_branch,
@@ -507,19 +354,8 @@ async def create_agent(payload: AgentCreateRequest, user=Depends(get_current_use
     # Every assistant uses its owner's connector settings.
     runtime_profile_id = RuntimeProfileService(db).get_or_create_for_user(user).id
 
-    try:
-        effective_runtime_type = _resolve_create_runtime_type(payload)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Invalid DEFAULT_RUNTIME_TYPE: {exc}",
-        ) from exc
-    if "runtime_type" in payload.model_fields_set:
-        # An explicit choice must be one this Portal offers; an omitted one was
-        # already resolved to an enabled marker above.
-        _require_runtime_type_enabled_or_422(effective_runtime_type)
-    effective_image = _resolve_create_image(payload, effective_runtime_type)
-    effective_mount_path = _resolve_create_mount_path(payload, effective_runtime_type)
+    effective_image = _resolve_create_image(payload)
+    effective_mount_path = _resolve_create_mount_path(payload)
     effective_agent_settings_repo_url = _resolve_create_agent_settings_repo_url(payload)
     effective_agent_settings_branch = _resolve_create_agent_settings_branch(payload)
     effective_agent_settings_subdir = _resolve_create_agent_settings_subdir(payload)
@@ -534,7 +370,6 @@ async def create_agent(payload: AgentCreateRequest, user=Depends(get_current_use
         visibility="private",
         status="creating",
         image=effective_image,
-        runtime_type=effective_runtime_type,
         repo_url=None,
         branch=None,
         agent_settings_repo_url=effective_agent_settings_repo_url,
@@ -582,7 +417,6 @@ async def create_agent(payload: AgentCreateRequest, user=Depends(get_current_use
             "agent_settings_subdir": effective_agent_settings_subdir,
             "skill_repo_url": effective_skill_repo_url,
             "skill_branch": effective_skill_branch,
-            "runtime_type": effective_runtime_type,
         },
     )
 
@@ -603,18 +437,6 @@ async def update_agent(agent_id: str, payload: AgentUpdateRequest, user=Depends(
         if changes["agent_type"] is None:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=N_("agent_type cannot be null"))
         _validate_agent_type_or_422(changes["agent_type"])
-    if "runtime_type" in changes:
-        if changes["runtime_type"] is None:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=N_("runtime_type cannot be null"))
-        _validate_runtime_type_or_422(changes["runtime_type"])
-        runtime_type_changed = _normalize_runtime_type_update_change(agent, changes)
-        if runtime_type_changed:
-            # Moving an assistant onto a runtime is the same policy question as
-            # creating one there; keeping the current runtime is always allowed.
-            _require_runtime_type_enabled_or_422(changes["runtime_type"])
-        if runtime_type_changed and "image" not in changes:
-            changes["image"] = _default_agent_image_for_runtime(changes["runtime_type"])
-    _maybe_add_mount_path_switch_for_runtime_change(agent, changes)
 
     for field, value in changes.items():
         setattr(agent, field, value)
@@ -639,7 +461,6 @@ async def update_agent(agent_id: str, payload: AgentUpdateRequest, user=Depends(
         setattr(agent, "agent_settings_asset_version", f"agent-settings-save-{uuid4()}")
 
     k8s_reprovision_fields = {
-        "runtime_type",
         "image",
         "agent_settings_repo_url",
         "agent_settings_branch",
@@ -709,7 +530,6 @@ async def get_agent_chat_model_profile(agent_id: str, user=Depends(get_current_u
     return AgentChatModelProfileResponse(
         runtime_profile_id=profile.runtime_profile_id or None,
         revision=profile.revision,
-        runtime_type=profile.runtime_type,
         provider=profile.provider,
         current_model=profile.current_model,
         current_reasoning_effort=profile.current_reasoning_effort,

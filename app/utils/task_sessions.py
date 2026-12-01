@@ -2,7 +2,7 @@
 
 The runtimes give a task's working session an id with one of these prefixes.
 The sessions panel hides them, and they cannot be shared: they are not a
-conversation a member had. The list mirrors the native runtime's
+conversation a member had. The list mirrors the runtime's
 ``TASK_SESSION_ID_PREFIXES`` (``src/efp_runtime/session/search.py``).
 """
 

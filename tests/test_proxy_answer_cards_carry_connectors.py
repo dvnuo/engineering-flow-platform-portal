@@ -30,7 +30,6 @@ def _post(monkeypatch, path: str, body: dict, *, enabled=None):
         visibility="private",
         status="running",
         name="Agent One",
-        runtime_type="native",
     )
 
     def _override_user():

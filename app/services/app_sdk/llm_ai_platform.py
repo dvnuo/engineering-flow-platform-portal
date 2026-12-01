@@ -1,14 +1,14 @@
-"""AI Platform, called the way the runtimes and the Portal's own Test button call it.
+"""AI Platform, called the way the runtime and the Portal's own Test button call it.
 
-Ported from the native runtime (``efp_runtime/llm/provider.py``:
-``AIPlatformHTTPTransport``, ``AIPlatformProvider``), the OpenCode adapter
-(``ai_platform_proxy.py``) and ``RuntimeProfileTestService._test_ai_platform``:
+Ported from the runtime (``efp_runtime/llm/provider.py``:
+``AIPlatformHTTPTransport``, ``AIPlatformProvider``) and
+``RuntimeProfileTestService._test_ai_platform``:
 
 1. The member's username and password are exchanged at the iB2B endpoint for
    a JWT that lives about thirty seconds; it is kept until five seconds
    before that and exchanged again on a 401 or 403.
 2. The JWT travels in the trust-token header with two tracking ids. Which
-   endpoint is called follows the deployment, as for a native assistant: the
+   endpoint is called follows the deployment, as for an assistant: the
    Responses path when ``AI_PLATFORM_RESPONSES_URI`` is set (the use case is
    then part of the URL and the JWT is also sent as a Bearer token),
    otherwise chat/completions (the use case is the body's ``user``).
@@ -76,7 +76,7 @@ TOKEN_REFRESH_MARGIN_SECONDS = 5
 FORWARD_MAX_OUTPUT_TOKENS = True
 FORWARD_TEMPERATURE = False
 # A streamed chat completion reports usage only when asked to. Neither runtime
-# asks (the native runtime sends no stream_options), so this key is not
+# asks (the runtime sends no stream_options), so this key is not
 # proven against the gateway; without it a streamed answer counts no tokens.
 CHAT_STREAM_INCLUDE_USAGE = True
 
@@ -154,7 +154,7 @@ def target_of(
             "provider_auth_failed",
             f"AI Platform is not connected: the owner's {connector} connector needs a username, a password and a usercase.",
         )
-    # A configured Responses path wins, as it does for a native assistant.
+    # A configured Responses path wins, as it does for an assistant.
     endpoint_config = responses if not chat_only and str(responses.get("uri") or "").strip() else chat
     host = str(endpoint_config.get("host") or chat.get("host") or "").strip()
     if not host:

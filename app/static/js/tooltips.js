@@ -273,8 +273,6 @@
     ['[data-load-branches], [data-edit-load-branches]', t("Fetch the branch list from this repository")],
     ['input[name="agent_settings_repo_url"]', t("Repository holding the instructions that shape how this assistant behaves. Leave empty for the configured default.")],
     ['input[name="skill_repo_url"]', t("Repository of packaged skills to install. Leave empty for the configured default.")],
-    ['input[name="runtime_type"][value="native"]', t("The Python EFP runtime")],
-    ['input[name="runtime_type"][value="opencode"]', t("The opencode adapter runtime")],
   ];
 
   var compiledHints = null;

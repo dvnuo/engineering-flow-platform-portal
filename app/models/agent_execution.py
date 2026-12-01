@@ -22,6 +22,8 @@ class AgentExecution(Base):
     kind: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="queued", index=True)
     source: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # No longer written or read: the engine marker from when an assistant ran
+    # on one of two runtimes. Kept for the rows that carry it.
     runtime_type: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     runtime_task_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
     task_id: Mapped[Optional[str]] = mapped_column(ForeignKey("agent_tasks.id"), nullable=True, index=True)

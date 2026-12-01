@@ -43,10 +43,9 @@ def test_t13_create_agent_uses_single_runtime_image_and_workspace(monkeypatch):
     try:
         created = asyncio.run(agents_api.create_agent(_create_payload("single-runtime"), _fake_user(), db_session))
 
-        assert created.runtime_type == "native"
+        assert not hasattr(created, "runtime_type")
         assert created.image == "ghcr.io/example/efp-runtime:test-runtime"
         created_db = db_session.query(Agent).filter(Agent.id == created.id).one()
-        assert created_db.runtime_type == "native"
         assert created_db.mount_path == "/workspace"
         assert created_db.service_name.startswith("agent-")
         assert len(calls) == 1
@@ -54,19 +53,22 @@ def test_t13_create_agent_uses_single_runtime_image_and_workspace(monkeypatch):
         db_session.close()
 
 
-def test_t13_edit_runtime_type_native_marker_is_ignored(monkeypatch):
+def test_t13_a_runtime_type_in_an_edit_request_is_ignored(monkeypatch):
     db_session = _build_db()
     monkeypatch.setattr(agents_api.settings, "default_agent_image_repo", "ghcr.io/example/efp-runtime")
     monkeypatch.setattr(agents_api.settings, "default_agent_image_tag", "test-runtime")
     monkeypatch.setattr(agents_api.k8s_service, "create_agent_runtime", lambda _agent: SimpleNamespace(status="running", message=None))
     updates = []
-    monkeypatch.setattr(agents_api.k8s_service, "update_agent_runtime", lambda agent: updates.append((agent.runtime_type, agent.mount_path, agent.image)) or SimpleNamespace(status="running", message=None))
+    monkeypatch.setattr(agents_api.k8s_service, "update_agent_runtime", lambda agent: updates.append((agent.mount_path, agent.image)) or SimpleNamespace(status="running", message=None))
 
     try:
         created = asyncio.run(agents_api.create_agent(_create_payload("single-runtime"), _fake_user(), db_session))
-        updated = asyncio.run(agents_api.update_agent(created.id, agents_api.AgentUpdateRequest(runtime_type="native"), _fake_user(), db_session))
+        # An older client may still send the field: it is not part of the request any more.
+        request = agents_api.AgentUpdateRequest(runtime_type="opencode")
+        assert request.model_dump(exclude_unset=True) == {}
+        updated = asyncio.run(agents_api.update_agent(created.id, request, _fake_user(), db_session))
 
-        assert updated.runtime_type == "native"
+        assert updated.image == "ghcr.io/example/efp-runtime:test-runtime"
         updated_db = db_session.query(Agent).filter(Agent.id == created.id).one()
         assert updated_db.mount_path == "/workspace"
         assert updated_db.image == "ghcr.io/example/efp-runtime:test-runtime"
@@ -97,13 +99,12 @@ def test_t13_skill_repo_changes_trigger_runtime_rollout_without_tool_repo(monkey
         db_session.close()
 
 
-def test_t13_defaults_expose_dual_runtime_choice_matrix(monkeypatch):
+def test_t13_defaults_name_the_one_runtime_image(monkeypatch):
     monkeypatch.setattr(agents_api.settings, "default_agent_image_repo", "ghcr.io/example/efp-runtime")
     monkeypatch.setattr(agents_api.settings, "default_agent_image_tag", "test-runtime")
 
     defaults = agents_api.get_agent_defaults(_fake_user())
-    assert defaults["default_runtime_type"] == "native"
-    assert [item["value"] for item in defaults["runtime_types"]] == ["native", "opencode"]
+    assert not [key for key in defaults if "runtime_type" in key]
     assert defaults["image_repo"] == "ghcr.io/example/efp-runtime"
     assert defaults["image_tag"] == "test-runtime"
     assert defaults["mount_path"] == "/workspace"
@@ -113,4 +114,3 @@ def test_t13_proxy_route_keeps_agent_api_prefix():
     paths = {route.path for route in app.routes if hasattr(route, "path")}
     assert "/a/{agent_id}/{subpath:path}" in paths
     assert "/a/{agent_id}/api/events" in paths
-    assert all(not p.startswith("/opencode/") for p in paths)

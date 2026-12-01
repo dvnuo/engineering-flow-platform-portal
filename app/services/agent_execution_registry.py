@@ -60,8 +60,8 @@ def _terminal_reason(payload: dict, source: dict) -> str | None:
 def usage_fields_from_payload(payload: Any) -> dict[str, Any]:
     """The usage columns a runtime's final payload carries, for ``AgentExecutionRepository.mark_status``.
 
-    Both runtimes put the turn's ``usage`` on the final chat payload (native:
-    ``input_tokens`` / ``output_tokens``, the OpenAI names are accepted too;
+    The runtime puts the turn's ``usage`` on the final chat payload
+    (``input_tokens`` / ``output_tokens``, the OpenAI names are accepted too;
     cached and reasoning tokens; ``estimated_credits``; ``pricing.model`` for
     the model Copilot actually billed) and the model that answered as
     ``model``. A task's result payload may hold the same block under
@@ -212,7 +212,6 @@ def record_chat_started_best_effort(
             kind="chat",
             status="running",
             source="portal",
-            runtime_type=_clean_text(getattr(agent, "runtime_type", None), limit=32),
             execution_path=execution_path,
             owner_user_id=getattr(agent, "owner_user_id", None),
             created_by_user_id=getattr(user, "id", None),
@@ -322,7 +321,6 @@ def upsert_task_execution_queued_best_effort(db: Session, *, task, agent=None, u
             existing.kind = "async_task"
             existing.status = "queued"
             existing.source = getattr(task, "source", None)
-            existing.runtime_type = _clean_text(getattr(agent, "runtime_type", None), limit=32)
             existing.execution_path = "/api/tasks/execute"
             existing.owner_user_id = getattr(task, "owner_user_id", None)
             existing.created_by_user_id = getattr(user, "id", None) or getattr(task, "created_by_user_id", None)
@@ -344,7 +342,6 @@ def upsert_task_execution_queued_best_effort(db: Session, *, task, agent=None, u
             kind="async_task",
             status="queued",
             source=getattr(task, "source", None),
-            runtime_type=_clean_text(getattr(agent, "runtime_type", None), limit=32),
             runtime_task_id=task.id,
             task_id=task.id,
             execution_path="/api/tasks/execute",

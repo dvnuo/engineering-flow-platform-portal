@@ -14,8 +14,6 @@ def test_has_active_chat_request_uses_only_local_submit_state():
     src = _src()
     body = _extract_js_function(src, "hasActiveChatRequestForAgent")
     assert "chatState?.isSubmitting" in body
-    assert 'isOpenCodeSessionInactivePayload(payload)' not in body
-    assert 'isOpenCodeSessionBlocking(chatState)' not in body
     assert 'chatState.inflightEventStream && chatState.inflightEventStream.completed === false' not in body
     assert 'hasIncompleteInflightThinking(chatState)' not in body
 

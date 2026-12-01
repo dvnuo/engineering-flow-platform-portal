@@ -2,7 +2,7 @@
 
 Text in, text out (and, for an image call on Chat Completions, text and
 images in: see ``chat_body``). The request bodies are built from a whitelist of keys and
-the answers are read the way the runtimes read them (the native runtime's
+the answers are read the way the runtime reads them (its
 ``efp_runtime/llm/adapter.py`` and ``provider.py``): a ``text/event-stream``
 of JSON events, or one JSON object when the provider answers without
 streaming. Every reader yields the text deltas as ``str`` and ends with one
@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 FINISH_STOP = "stop"
 FINISH_LENGTH = "length"
-# 1 GitHub AI credit = 10^9 nano-AIU (the native runtime's efp_runtime/usage.py).
+# 1 GitHub AI credit = 10^9 nano-AIU (the runtime's efp_runtime/usage.py).
 NANO_AIU_PER_CREDIT = 1_000_000_000
 
 # The keys a Responses request may carry. The first five are the ones the
@@ -50,10 +50,10 @@ CHAT_BODY_KEYS = (
 _LENGTH_REASONS = frozenset({"length", "max_tokens", "max_output_tokens"})
 _FILTER_REASONS = frozenset({"content_filter"})
 # What a provider says when it does not serve the model that was asked for
-# (the native runtime's _is_model_unavailable_message).
+# (the runtime's _is_model_unavailable_message).
 _MODEL_UNAVAILABLE_MARKERS = ("requested model is not available", "model is not available", "not available for session")
 # What a provider says when the prompt is larger than the model's context
-# window (the native runtime's _CONTEXT_OVERFLOW_MESSAGE_MARKERS / _ERROR_CODES).
+# window (the runtime's _CONTEXT_OVERFLOW_MESSAGE_MARKERS / _ERROR_CODES).
 _CONTEXT_OVERFLOW_MARKERS = (
     "exceeds the context window",
     "context_length_exceeded",
@@ -374,7 +374,7 @@ def status_error(
 
 
 def _is_context_overflow(status: int, body: Mapping[str, Any] | None, said: str | None, body_text: str) -> bool:
-    """Whether the provider refused the prompt as too large (the native runtime's _context_overflow_error_from_http_error)."""
+    """Whether the provider refused the prompt as too large (the runtime's _context_overflow_error_from_http_error)."""
     if status == 413:
         return True
     if status != 400:
@@ -549,7 +549,7 @@ def _json_mapping(body_text: str) -> Mapping[str, Any] | None:
 
 
 def _json_error_code(data: Mapping[str, Any] | None) -> str | None:
-    """The code of a JSON error body (the native runtime's _json_error_code)."""
+    """The code of a JSON error body (the runtime's _json_error_code)."""
     if data is None:
         return None
     error = data.get("error")
@@ -562,7 +562,7 @@ def _json_error_code(data: Mapping[str, Any] | None) -> str | None:
 
 
 def _json_error_message(data: Mapping[str, Any] | None) -> str | None:
-    """The message of a JSON error body (the native runtime's _json_error_message)."""
+    """The message of a JSON error body (the runtime's _json_error_message)."""
     if data is None:
         return None
     error = data.get("error")

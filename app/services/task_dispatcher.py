@@ -871,12 +871,7 @@ class TaskDispatcherService:
                 metadata = self.runtime_execution_context_service.build_runtime_metadata(db, agent, metadata)
                 inference = input_payload.get("inference")
                 if isinstance(inference, dict) and inference:
-                    metadata = apply_inference_overrides_to_runtime_metadata(
-                        metadata,
-                        inference,
-                        runtime_type=str(getattr(agent, "runtime_type", None) or "native"),
-                        provider=metadata.get("provider"),
-                    )
+                    metadata = apply_inference_overrides_to_runtime_metadata(metadata, inference)
                 metadata["trace_id"] = trace_id
                 metadata["span_id"] = dispatch_span_id
                 metadata["parent_span_id"] = parent_span_id

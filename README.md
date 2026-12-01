@@ -3,7 +3,7 @@
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115.0-green.svg)](https://fastapi.tiangolo.com/)
 
-Portal is the web interface and control plane for Engineering Flow Platform. Members create assistants, chat, set up connectors, and delegate work. An EFP Native or OpenCode runtime executes the work.
+Portal is the web interface and control plane for Engineering Flow Platform. Members create assistants, chat, set up connectors, and delegate work. The EFP runtime executes the work.
 
 ## Documentation
 
@@ -144,7 +144,7 @@ The configured bootstrap administrator is created when missing and automatically
 | `RUNTIME_CAPABILITY_CATALOG_SNAPSHOT_JSON` | Optional runtime capability snapshot JSON for Portal validation/alignment; invalid/empty falls back to deterministic local seed mappings | (empty) |
 | `AI_PLATFORM_CHAT_HOST` | Centrally managed AI Platform chat service host | (empty) |
 | `AI_PLATFORM_CHAT_URI` | Centrally managed AI Platform chat-completions path | `/v1/api/v1/chat/completions` |
-| `AI_PLATFORM_RESPONSES_URI` | Optional AI Platform Responses API path on the chat host, e.g. `/v1/{usercase}/responses`; `{usercase}` is filled from the member's Model provider credential. Empty keeps the native runtime on chat/completions (OpenCode always uses chat/completions) | (empty) |
+| `AI_PLATFORM_RESPONSES_URI` | Optional AI Platform Responses API path on the chat host, e.g. `/v1/{usercase}/responses`; `{usercase}` is filled from the member's Model provider credential. Empty keeps the runtime on chat/completions | (empty) |
 | `AI_PLATFORM_IB2B_HOST` | Centrally managed iB2B token service host | (empty) |
 | `AI_PLATFORM_IB2B_URI` | Centrally managed iB2B token exchange path | (empty) |
 | `AI_PLATFORM_TRUST_TOKEN_HEADER` | Header used to send the exchanged trust token | `X-XXXX-E2E-Trust-Token` |
@@ -161,7 +161,7 @@ The configured bootstrap administrator is created when missing and automatically
 | `AGENTS_NAMESPACE` | Agents namespace | `efp-agents` |
 | `K8S_STORAGE_CLASS` | Storage class for PVC | `local-path` |
 | `K8S_PVC_ACCESS_MODES` | PVC access modes | `["ReadWriteOnce"]` |
-| `DEFAULT_AGENT_IMAGE_REPO` | Default native agent image repository | `ghcr.io/dvnuo/engineering-flow-platform` |
+| `DEFAULT_AGENT_IMAGE_REPO` | Default agent image repository (the runtime image) | `ghcr.io/dvnuo/engineering-flow-platform` |
 | `DEFAULT_AGENT_IMAGE_TAG` | Default agent image tag | `latest` |
 | `DEFAULT_AGENT_CPU` | CPU request for a new agent pod (empty leaves the request unset) | `250m` |
 | `DEFAULT_AGENT_MEMORY` | Memory request for a new agent pod (empty leaves the request unset) | `512Mi` |
@@ -174,10 +174,6 @@ The configured bootstrap administrator is created when missing and automatically
 | `EFP_MAX_UPLOAD_MB` | Per-file size cap for chatbox attachments and workspace uploads; passed to every agent pod so the runtime enforces the same cap (the ingress `proxy-body-size` must allow it too) | `25` |
 | `EFP_CHAT_VISION` | Whether the chat model is sent images. Off, no chat provider gets image parts: attached images are read through the Image analysis connector (`inspect-image` on AI Platform), else Productivity Suite. On, Portal passes `EFP_CHAT_VISION=1` to every agent pod and the runtime inlines images into the chat request, whatever the provider | `false` |
 | `EFP_CHAT_UPLOAD_EXTENSIONS` | Comma-separated file extensions the chatbox may attach (case-insensitive, dots optional); drives the composer's file picker, is enforced by the upload proxy, and is passed to every agent pod. Images and `doc`, `dot`, `xls` are stored and listed to the assistant, which reads an image through the Image analysis connector or Productivity Suite; the chat model itself is sent images only with `EFP_CHAT_VISION` on. `pdf`, `docx`, `xlsx`, `pptx`, `csv` go through their parsers, a `zip` is projected as its listing plus the text files inside, and any text format (`txt`, `md`, `log`, `json`, `yaml`, `xml`, source files, ...; UTF-8 or GB18030/GBK) is projected as text; a listed binary format the runtime cannot parse is still rejected at upload. Running assistants pick up a change after a restart | `pdf,docx,xlsx,csv,txt,log,pptx,zip,md,yaml,yml,json,xml,doc,dot,xls,png,jpg,jpeg,jpe,jfif,tiff,webp,bmp` |
-| `DEFAULT_RUNTIME_TYPE` | Default runtime marker for new agents when `runtime_type` is omitted; supported values are `native` and `opencode` | `native` |
-| `ENABLED_RUNTIME_TYPES` | Comma-separated runtime markers offered for new agents (the Engine step of the create wizard) and for assistant types: `native`, `opencode`, or both. Unknown markers are ignored and an empty result offers `native`. Existing agents keep their runtime; creating or switching to a marker that is not listed is rejected | `native` |
-| `DEFAULT_OPENCODE_RUNTIME_IMAGE_REPO` | Default OpenCode runtime image repository | `ghcr.io/dvnuo/efp-opencode-runtime` |
-| `DEFAULT_OPENCODE_RUNTIME_IMAGE_TAG` | Default OpenCode runtime image tag | `1.14.39` |
 | `DEFAULT_AGENT_SETTINGS_REPO_URL` | Default behavior repository, containing `AGENTS.md` and `instructions/` | `https://github.com/dvnuo/engineering-flow-platform-agents` |
 | `DEFAULT_AGENT_SETTINGS_BRANCH` | Behavior repository branch | `master` |
 | `DEFAULT_AGENT_SETTINGS_REPO_SUBDIR` | Directory containing the behavior package; empty uses the repository root | (empty) |
@@ -198,11 +194,10 @@ This table highlights commonly used settings. [app/config.py](app/config.py) is 
 For K8s init clone (GitHub/GitHub Enterprise HTTPS), Portal uses token-only auth: `GIT_TOKEN` is injected via secret key mapping, and `GIT_ASKPASS` responds to username prompts with fixed `x-access-token` (no username setting and no credential-in-URL rewrite). The Kubernetes manifests also expose `efp-portal-secret.GIT_TOKEN` to the Portal main container as `GIT_REPO_AUTH_PAT` so `/api/git-repos/branches` can list private repository branches during agent creation.
 
 Kubernetes runtime provisioning behavior:
-- Portal provisions either the Python EFP native runtime or the OpenCode runtime based on `runtime_type`.
-- The native runtime image comes from `DEFAULT_AGENT_IMAGE_REPO` / `DEFAULT_AGENT_IMAGE_TAG`; the OpenCode runtime image comes from `DEFAULT_OPENCODE_RUNTIME_IMAGE_REPO` / `DEFAULT_OPENCODE_RUNTIME_IMAGE_TAG`.
-- `/api/agents/defaults` exposes `default_runtime_type` and the supported `runtime_types` matrix for agent creation/editing.
-- Only markers listed in `ENABLED_RUNTIME_TYPES` are offered for new agents: the matrix flags each entry with `enabled`, `default_runtime_type` is always an enabled marker, and create or switch requests for a marker that is not enabled return 422.
-- New agents mount `/workspace` by default for both runtimes.
+- Portal provisions the EFP runtime for every agent; there is one runtime and nothing to choose per agent.
+- The runtime image comes from `DEFAULT_AGENT_IMAGE_REPO` / `DEFAULT_AGENT_IMAGE_TAG`.
+- `/api/agents/defaults` exposes the runtime image (`image_repo`, `image_tag`), the workspace mount path, and the repository, branch, and resource defaults for agent creation/editing.
+- New agents mount `/workspace` by default.
 - Portal has no alternate Python EFP runtime versions, no runtime source overlay, and no runtime/source settings surface.
 - Portal mounts `/app/skills` when a skill repo/default exists.
 - Portal does not parse slash commands and does not clone user-requested business repos at pod startup.

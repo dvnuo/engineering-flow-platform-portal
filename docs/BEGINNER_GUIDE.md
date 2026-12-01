@@ -4,9 +4,9 @@ This guide takes you from your first sign-in to everyday work with assistants, f
 
 **Audience:** members and administrators of Engineering Flow Platform Portal. If you need to install Portal, begin with the [Operations Guide](OPERATIONS_GUIDE.md), then return here.
 
-**Version:** reviewed against GitHub `master` commit `021baaafdc3f2406540b467596c6ba961ad821d5` on September 17, 2026, with upload guidance updated for `78701fa` and connector guidance updated for `9b0509f` (Connectors replace Connections). Buttons and available capabilities can vary with your account, enabled engine, runtime version, and administrator's settings.
+**Version:** reviewed against GitHub `master` commit `021baaafdc3f2406540b467596c6ba961ad821d5` on September 17, 2026, with upload guidance updated for `78701fa` and connector guidance updated for `9b0509f` (Connectors replace Connections). Buttons and available capabilities can vary with your account, runtime version, and administrator's settings.
 
-**About the screenshots:** these are actual captures of Portal revision `021baaa` running locally with a separate demonstration database and a fictional `guide-admin` account. They predate the attachment-card update in `78701fa` and the Connectors change in `9b0509f`: the rail in these captures still has a separate Connections button, which no longer exists, and separate Help, Theme, and Logout buttons, which are now in the account menu behind your avatar; figures that show the old Connections screens say so. No real service credentials, Kubernetes runtime, model response, or browser bridge were used. The pictures demonstrate the interface and setup forms; a `Running` label in this local mode is not proof of a working AI connection. Runtime-dependent steps below describe what to do on a configured deployment. See [screenshot provenance](screenshots/README.md).
+**About the screenshots:** these are actual captures of Portal revision `021baaa` running locally with a separate demonstration database and a fictional `guide-admin` account. They predate the attachment-card update in `78701fa` and the Connectors change in `9b0509f`: the rail in these captures still has a separate Connections button, which no longer exists, and separate Help, Theme, and Logout buttons, which are now in the account menu behind your avatar; figures that show the old Connections screens say so. They also predate the single runtime: the runtime choice in the first step of advanced setup (now **Name**), the runtime field on assistant types, the runtime row in Details, and the badge under an assistant's name in the list no longer exist. No real service credentials, Kubernetes runtime, model response, or browser bridge were used. The pictures demonstrate the interface and setup forms; a `Running` label in this local mode is not proof of a working AI connection. Runtime-dependent steps below describe what to do on a configured deployment. See [screenshot provenance](screenshots/README.md).
 
 ## Contents
 
@@ -112,21 +112,21 @@ Assistant utilities open in a panel on the right. Close it with **Close panel** 
 6. Select the new assistant in the list. Follow any startup banner or connector guidance.
 7. Open **Connectors** and complete your model provider authorization as described next.
 
-The type chooses the engine and behavior/skill branches; your connectors supply your credentials. Creating an assistant does not give it access to services you have not connected.
+The type chooses the behavior and skill branches; your connectors supply your credentials. Creating an assistant does not give it access to services you have not connected.
 
 **Success check:** the assistant appears in your list and, on a deployed system, finishes starting. A successful short reply in [section 7](#7-have-your-first-conversation) is the practical end-to-end check.
 
-If no types are offered, ask an administrator to enable a type backed by an engine the deployment offers. Do not guess repository branches to bypass a missing preset.
+If no types are offered, ask an administrator to offer a suitable type. Do not guess repository branches to bypass a missing preset.
 
 ### Advanced setup
 
-![Advanced assistant setup with the Engine, Connections, Behavior, Skills, and Review steps](screenshots/04-advanced-setup.png)
+![Advanced assistant setup wizard with its step indicator and the Assistant Name field](screenshots/04-advanced-setup.png)
 
 *Figure 4. Advanced setup exposes the configuration behind a preset. This capture predates Connectors and still shows a Connections step, which has been removed.*
 
 Use **Advanced setup** only when you need a specific configuration:
 
-1. **Engine:** enter the name and select an offered engine. Portal supports native EFP and OpenCode, but administrators may enable only one. The deployment supplies the runtime image; this form does not ask you to choose it.
+1. **Name:** enter the assistant's name. The deployment supplies the runtime image; this form does not ask you to choose it.
 2. **Behavior:** choose the approved behavior repository/branch settings exposed by the form. These control the assistant's instructions and may provide its greeting and starter cards.
 3. **Skills:** choose the approved skills repository and branch. These supply reusable procedures; they are not your business repository checkout.
 4. **Review:** check the summary, then create the assistant. The assistant uses your connectors; there is no connection step.
@@ -188,7 +188,7 @@ Each connector starts in **system default** mode: its values are the administrat
 
 For external tokens, follow your organization's current scope and authorization instructions. Grant the repositories and actions you actually need. Copilot model authorization and a GitHub repository token serve different purposes; connecting one does not automatically configure the other.
 
-**Important:** a connector makes credentials available; actual tool availability still depends on the engine, runtime version, installed skills, and runtime permission policy. For example, a Jenkins connector is not a promise that the installed workflow can start builds.
+**Important:** a connector makes credentials available; actual tool availability still depends on the runtime version, installed skills, and runtime permission policy. For example, a Jenkins connector is not a promise that the installed workflow can start builds.
 
 Runtime debug logging is always on and is not something you configure.
 
@@ -258,7 +258,7 @@ An assistant can hold more than one conversation. Use a separate session for a n
 | Rename a session | Use its pencil button (**Rename session**), enter a clear title, and confirm; available to the owner or an administrator |
 | Remove a session | Use the session's delete control and confirm. Save needed content first; deleting history does not delete every workspace file or undo external work |
 | Inspect context | Open **Context** after a session exists. Read the reported usage; an unavailable value is not zero usage |
-| Compact context | Click **Compact conversation** when supported, read the confirmation, and wait for completion. It replaces older visible turns with a summary; native sessions create a recovery checkpoint first |
+| Compact context | Click **Compact conversation** when supported, read the confirmation, and wait for completion. It replaces older visible turns with a summary; a recovery checkpoint is created first |
 
 Context is the material the model can consider for the current conversation, not the disk capacity of your workspace. The Context panel reports approximate token usage, the model, and a coarse category breakdown. Compaction and history operations depend on runtime capabilities; editing, retrying, renaming, deleting, and compacting require the owner or an administrator. Finish or stop a current run before changing that conversation's history. Use a new chat when you want a clean topic; use compaction when you want to continue a long topic with a shorter working context.
 
@@ -302,7 +302,7 @@ Select an assistant, then click **Details**.
 | Start | The assistant is stopped or failed and the underlying problem is fixed | Provision/start its runtime and wait for readiness |
 | Stop | You want to release its running resources | Current work can be interrupted; persistent workspace data is retained |
 | Restart | Configuration changed (the assistant shows **Restart to apply**) or a running runtime needs restarting | Current work can be interrupted; wait for startup again |
-| Edit | Change supported name, engine, behavior, or skill settings | Review the wizard and any restart implications before saving |
+| Edit | Change supported name, behavior, or skill settings | Review the wizard and any restart implications before saving |
 | Share / Unshare | Make an assistant visible to other Portal members or private again | Visibility does not grant another member ownership or write access |
 | Delete | Remove an assistant you no longer need | Removes its Portal record/runtime resources; shared workspace files are retained on the cluster |
 
@@ -312,7 +312,7 @@ The details panel also shows runtime/repository information and, when available,
 
 ### System instructions
 
-The **System Prompt** area in Details exposes the instruction sections the runtime reports. Section names, editability, and enabled toggles vary by engine and runtime. Read the current content before editing, change only a section that is offered as editable, then save and follow any runtime feedback. Some sections cannot be disabled. A new chat is useful for checking changed instructions without an unrelated prior conversation.
+The **System Prompt** area in Details exposes the instruction sections the runtime reports. Section names, editability, and enabled toggles vary with the runtime version. Read the current content before editing, change only a section that is offered as editable, then save and follow any runtime feedback. Some sections cannot be disabled. A new chat is useful for checking changed instructions without an unrelated prior conversation.
 
 Do not put service tokens into system instructions. Use Connectors for credentials.
 
@@ -496,7 +496,7 @@ Removing allowlist access blocks continued use as well as future sign-in. It doe
 
 1. Open **Assistant Types** and click **Add type**, or edit an existing type.
 2. Give it a name and a short description that explains the work it is for.
-3. Select an icon and an engine enabled by the deployment.
+3. Select an icon.
 4. Set the approved behavior and skill branches and sort order. Lower sort values appear earlier.
 5. Click **Add type** for a new type or **Save changes** when editing. On the type's card, the switch changes **Offered/Hidden** immediately. Verify that an offered type appears in a member's create-assistant dialog.
 
@@ -542,7 +542,7 @@ Start with the failing layer: Portal login, assistant startup, model provider, s
 | --- | --- | --- |
 | Not on the allowlist | Give your administrator the Portal username shown | You were added but still cannot enter; check username normalization and the active entry |
 | No registration button | Use the organization's sign-in method | You were expecting a password account; self-service registration was removed |
-| No assistant types | Ask for an active type backed by an enabled engine | The type's engine is disabled or the type was removed |
+| No assistant types | Ask an administrator to offer a suitable type | Every type is hidden or was removed |
 | Assistant is starting for a long time | Read its startup details and wait for image/asset provisioning | There is an image, capacity, volume, or repository error |
 | Running, but chat cannot connect | Check whether this is local `K8S_ENABLED=false` mode; then check runtime connectivity | The runtime's pod/service or network path is unavailable |
 | Immediate model credential failure | Reauthorize in the **Model provider** connector, save, and wait for the restart (or restart a busy assistant that shows **Restart to apply**) | Entitlement, central AI Platform configuration, or network policy is wrong |
@@ -586,7 +586,7 @@ You are ready for routine use when you can explain which assistant and connector
 | Token | A credential authorizing access to a service |
 | Connector | One service or capability your assistants can use (model provider, Jira, GitHub, local bridge, ...), set up once for all your assistants |
 | Restart to apply | A running assistant still using connector settings from before your latest save; restart it to pick them up |
-| Runtime/engine | The service implementation that runs the assistant |
+| Runtime | The service that runs the assistant |
 | Branch | A named version of a Git repository |
 | Behavior pack | Repository content defining instructions and optional Portal greeting/starter cards |
 | Workspace | The assistant's persistent working files |

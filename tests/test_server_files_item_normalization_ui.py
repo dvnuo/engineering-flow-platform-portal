@@ -36,27 +36,27 @@ def test_normalize_server_file_item_helper_exists():
     assert "const items = data.items || [];" not in source
 
 
-def test_normalize_server_file_item_supports_native_shape():
-    output = _run_normalize({"name": ".opencode", "path": "/workspace/.opencode", "is_dir": True, "is_file": False})
+def test_normalize_server_file_item_supports_is_dir_shape():
+    output = _run_normalize({"name": ".efp", "path": "/workspace/.efp", "is_dir": True, "is_file": False})
     assert output["is_dir"] is True
     assert output["is_file"] is False
-    assert output["path"] == "/workspace/.opencode"
+    assert output["path"] == "/workspace/.efp"
 
 
-def test_normalize_server_file_item_supports_opencode_type_directory_shape():
-    output = _run_normalize({"name": ".opencode", "path": ".opencode", "type": "directory"})
+def test_normalize_server_file_item_supports_type_directory_shape():
+    output = _run_normalize({"name": ".efp", "path": ".efp", "type": "directory"})
     assert output["is_dir"] is True
     assert output["is_file"] is False
 
 
 def test_normalize_server_file_item_supports_type_dir_alias():
-    output = _run_normalize({"name": "agents", "relative_path": ".opencode/agents", "type": "dir"})
+    output = _run_normalize({"name": "agents", "relative_path": ".efp/agents", "type": "dir"})
     assert output["is_dir"] is True
-    assert output["path"] == ".opencode/agents"
+    assert output["path"] == ".efp/agents"
 
 
 def test_normalize_server_file_item_supports_file_shape():
-    output = _run_normalize({"name": "opencode.json", "path": ".opencode/opencode.json", "type": "file"})
+    output = _run_normalize({"name": "config.json", "path": ".efp/config.json", "type": "file"})
     assert output["is_dir"] is False
     assert output["is_file"] is True
 

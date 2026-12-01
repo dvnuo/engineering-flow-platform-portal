@@ -132,7 +132,8 @@ def test_alembic_upgrade_head_adopts_legacy_master_sqlite_db(tmp_path, monkeypat
         return
     assert "agent_type" in agent_columns
     assert "runtime_profile_id" in agent_columns
-    assert "runtime_type" in agent_columns
+    # Added by revision 0017 and dropped again by 0051 (one runtime).
+    assert "runtime_type" not in agent_columns
 
     agent_task_columns = {column["name"] for column in inspector.get_columns("agent_tasks")}
     assert "owner_user_id" in agent_task_columns
@@ -163,10 +164,10 @@ def test_alembic_upgrade_head_adopts_legacy_master_sqlite_db(tmp_path, monkeypat
     migrated_agents = Table("agents", MetaData(), autoload_with=engine)
     with engine.connect() as connection:
         row = connection.execute(
-            select(migrated_agents.c.agent_type, migrated_agents.c.runtime_type).where(migrated_agents.c.id == "legacy-agent-1")
+            select(migrated_agents.c.agent_type, migrated_agents.c.image).where(migrated_agents.c.id == "legacy-agent-1")
         ).one()
     assert row is not None
     assert row.agent_type == "workspace"
-    assert row.runtime_type == "native"
+    assert "runtime_type" not in migrated_agents.c
 
     command.downgrade(alembic_cfg, "20260408_0007")

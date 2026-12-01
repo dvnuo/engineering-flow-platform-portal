@@ -2,11 +2,11 @@
 
 Switching to another assistant and back, a hidden tab, a refresh, a second
 window and a broken stream each used to lose the run's progress on screen, or
-report a send as failed while the run went on. The native runtime numbers the
+report a send as failed while the run went on. The runtime numbers the
 events of a run (run_seq), keeps them in a journal the event socket attaches
 to (after_seq), and reports the run in flight with the session (live_run);
 these tests drive the chat_ui.js helpers that use that, and the paths that
-keep working without it (the opencode runtime).
+keep working without it (a runtime image that predates it).
 """
 
 import json
@@ -115,7 +115,7 @@ def test_the_second_copy_of_an_event_is_dropped_and_the_chat_stream_is_never_hel
             // The stream did deliver: no second attach.
             runAllTimers();
             const socketCallsAfterGrace = calls.filter((call) => call[0] === "socket").length;
-            // Other runs and unnumbered events (the opencode runtime) pass.
+            // Other runs and unnumbered events (an older runtime image) pass.
             const passing = [
               acceptRunSeq("a1", chatState, { request_id: "other-run", run_seq: 1 }, socket),
               acceptRunSeq("a1", chatState, { request_id: "r1", run_seq: 0 }, socket),
@@ -409,7 +409,7 @@ def test_the_history_leaves_out_what_the_live_row_draws():
             ];
             const ids = (split) => split.messages.map((message) => message.id);
 
-            // With live_run (the native runtime): by the run's start time.
+            // With live_run (the runtime): by the run's start time.
             chatState = {
               sessionId: "s1",
               currentRequest: {
@@ -805,7 +805,7 @@ def test_a_replayed_browser_request_runs_only_while_the_runtime_still_waits_for_
               // Replayed and still waiting: runs.
               pendingAnswer = { status: 200, body: { session_id: "s1", requests: [{ id: "cr_waiting" }] } };
               await handleConnectorRequest(detail("cr_waiting", true));
-              // A runtime that cannot say (the opencode runtime has no such route): as before.
+              // A runtime that cannot say (an older image has no such route): as before.
               pendingAnswer = { status: 404, body: { error: "not found" } };
               await handleConnectorRequest(detail("cr_unknown_404", true));
               pendingAnswer = { throws: true };

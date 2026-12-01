@@ -29,7 +29,7 @@ def test_model_attribution_helpers_read_runtime_fields_and_render_a_badge():
 
     for name in ("assistantModelAttribution", "assistantModelBadgeText", "buildAssistantModelBadgeHtml", "applyAssistantModelBadge", "latestAssistantModelAttribution"):
         assert f"function {name}(" in helpers, name
-    # The runtime field names, exactly as the native runner and the opencode adapter stamp them.
+    # The runtime field names, exactly as the runner stamps them.
     for field in ("\"model\"", "\"resolved_model\"", "\"requested_model\"", "\"auto_tier\"", "\"model_fallback_reason\"", "\"resolved_model_fallback\""):
         assert field in helpers, field
     # "Auto -> GPT-6 Luna", "Auto (Efficiency) -> ...": the requested auto id's
@@ -51,7 +51,7 @@ def test_model_attribution_helpers_read_runtime_fields_and_render_a_badge():
     assert "const sawAuto = candidates.some(isAutoModelId);" in helpers
     assert "candidates.find((value) => !isAutoModelId(value))" in helpers
     assert 'if (!requestedModel && sawAuto) requestedModel = assistantModelBareId(candidates.find(isAutoModelId)) || "auto";' in helpers
-    # Every auto id counts as auto, bare or behind OpenCode's provider prefix.
+    # Every auto id counts as auto, bare or behind a provider prefix.
     assert "return /^(?:[a-z0-9_.-]+\\/)?auto(?:-[a-z]+)?$/.test(text);" in helpers
 
 
@@ -82,7 +82,7 @@ def test_history_and_live_rows_apply_the_badge():
     assert "applyAssistantModelBadge(findPendingAssistantArticle(" in stream
 
 
-def test_canonical_history_keeps_the_model_fields_for_opencode_sessions():
+def test_canonical_history_keeps_the_model_fields():
     src = _js()
 
     canonical = _extract_js_function(src, "getCanonicalMessagesFromSessionPayload")

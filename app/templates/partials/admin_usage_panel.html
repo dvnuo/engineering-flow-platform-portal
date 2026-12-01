@@ -5,7 +5,7 @@
 {% macro pct(value) %}{% if value is none %}-{% else %}{{ '%.0f'|format(value * 100) }}%{% endif %}{% endmacro %}
 {% macro secs(value) %}{% if value is none %}-{% elif value >= 90 %}{{ '%.1f'|format(value / 60) }} min{% else %}{{ '%.0f'|format(value) }} s{% endif %}{% endmacro %}
 {% macro num(value) %}{{ "{:,}".format(value|int) }}{% endmacro %}
-{% from "partials/usage_macros.html" import kind_label, runtime_label %}
+{% from "partials/usage_macros.html" import kind_label %}
 {# Apps spend their owners' model provider and stand in the same list as assistants, each marked as an app. #}
 {% set has_app_rows = overview.top_assistants|selectattr("app_id")|list|length > 0 %}
 <div id="admin-usage-panel" class="portal-panel-stack portal-admin-usage" data-period-days="{{ days }}">
@@ -64,17 +64,14 @@
       </table></div>
     </article>
     <article class="portal-panel-section">
-      <div class="portal-overview-panel-head"><h3>{{ t("By kind and runtime") }}</h3></div>
+      <div class="portal-overview-panel-head"><h3>{{ t("By kind") }}</h3></div>
       <div class="portal-data-table-wrap"><table class="portal-data-table portal-admin-usage-table">
         <thead><tr><th>{{ t("Kind") }}</th><th class="is-number">{{ t("Executions") }}</th><th class="is-number">{{ t("Credits") }}</th><th class="is-number">{{ t("Avg duration") }}</th></tr></thead>
         <tbody>
         {% for row in overview.by_kind %}
           <tr><td>{{ kind_label(row.kind) }}</td><td class="is-number">{{ num(row.executions) }}</td><td class="is-number">{{ '%.1f'|format(row.credits) }}</td><td class="is-number">{{ secs(row.duration_seconds / row.executions if row.executions else none) }}</td></tr>
         {% endfor %}
-        {% for row in overview.by_runtime %}
-          <tr><td>{% if row.runtime_type == "app" %}{{ runtime_label(row.runtime_type) }}{% else %}{{ t("Runtime {name}", name=(row.runtime_type or t("(unknown)"))) }}{% endif %}</td><td class="is-number">{{ num(row.executions) }}</td><td class="is-number">{{ '%.1f'|format(row.credits) }}</td><td class="is-number">{{ secs(row.duration_seconds / row.executions if row.executions else none) }}</td></tr>
-        {% endfor %}
-        {% if not overview.by_kind and not overview.by_runtime %}
+        {% if not overview.by_kind %}
           <tr><td colspan="4" class="is-muted">{{ t("No runs in this period.") }}</td></tr>
         {% endif %}
         </tbody>
@@ -133,10 +130,10 @@
         </tbody>
       </table></div>
       <div class="portal-data-table-wrap"><table class="portal-data-table portal-admin-usage-table">
-        <thead><tr><th>{{ t("Failures by runtime") }}</th><th class="is-number">{{ t("Executions") }}</th><th class="is-number">{{ t("Failed") }}</th><th class="is-number">{{ t("Failure rate") }}</th></tr></thead>
+        <thead><tr><th>{{ t("Failures by kind") }}</th><th class="is-number">{{ t("Executions") }}</th><th class="is-number">{{ t("Failed") }}</th><th class="is-number">{{ t("Failure rate") }}</th></tr></thead>
         <tbody>
-        {% for row in quality.by_runtime %}
-          <tr><td>{{ runtime_label(row.runtime_type) }}</td><td class="is-number">{{ num(row.executions) }}</td><td class="is-number">{{ num(row.failed) }}</td><td class="is-number">{{ pct(row.failure_rate) }}</td></tr>
+        {% for row in quality.by_kind %}
+          <tr><td>{{ kind_label(row.kind) }}</td><td class="is-number">{{ num(row.executions) }}</td><td class="is-number">{{ num(row.failed) }}</td><td class="is-number">{{ pct(row.failure_rate) }}</td></tr>
         {% else %}
           <tr><td colspan="4" class="is-muted">{{ t("No runs in this period.") }}</td></tr>
         {% endfor %}

@@ -7,7 +7,7 @@ from app.db import Base
 
 
 class UsageDailyRollup(Base):
-    """One day of runs for one member, assistant, runtime, kind and model.
+    """One day of runs for one member, assistant (or app), kind and model.
 
     Built from ``agent_executions`` by ``app/services/usage_rollup_service.py``
     (recomputed for recent days every hour and before old executions are
@@ -30,8 +30,11 @@ class UsageDailyRollup(Base):
     day: Mapped[date] = mapped_column(Date, nullable=False)
     user_id: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     agent_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
-    # The app whose SDK calls these are (runtime_type "app"); "" for an assistant's runs.
+    # The app whose SDK calls these are; "" for an assistant's runs.
     app_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    # Nothing reads it. An app's rows carry "app"; an assistant's rows carry ""
+    # (rows from when an assistant ran on one of two runtimes carry its name).
+    # It stays in the unique constraint so those rows keep their place.
     runtime_type: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     kind: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     model: Mapped[str] = mapped_column(String(128), nullable=False, default="")

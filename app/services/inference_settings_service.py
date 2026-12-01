@@ -27,7 +27,6 @@ from app.services.runtime_profile_service import RuntimeProfileService
 class AgentInferenceProfile:
     runtime_profile_id: str = ""
     revision: int | None = None
-    runtime_type: str = "native"
     provider: str = ""
     current_model: str = ""
     current_reasoning_effort: str = DEFAULT_REASONING_EFFORT
@@ -48,7 +47,7 @@ class AgentInferenceProfile:
 
     @property
     def supports_context_size(self) -> bool:
-        return bool(self.provider) and self.runtime_type != "opencode"
+        return bool(self.provider)
 
     @property
     def context_sizes(self) -> tuple[int, ...]:
@@ -57,14 +56,13 @@ class AgentInferenceProfile:
 
 
 def resolve_agent_inference_profile(db: Session, agent) -> AgentInferenceProfile:
-    runtime_type = str(getattr(agent, "runtime_type", None) or "native").strip().lower() or "native"
     runtime_profile_id = str(getattr(agent, "runtime_profile_id", None) or "").strip()
     if not runtime_profile_id:
-        return AgentInferenceProfile(runtime_type=runtime_type)
+        return AgentInferenceProfile()
 
     profile = RuntimeProfileRepository(db).get_by_id(runtime_profile_id)
     if not profile:
-        return AgentInferenceProfile(runtime_type=runtime_type)
+        return AgentInferenceProfile()
 
     parsed = parse_runtime_profile_config_json(getattr(profile, "config_json", None), fallback_to_empty=True)
     llm = parsed.get("llm") if isinstance(parsed, dict) else {}
@@ -88,14 +86,13 @@ def resolve_agent_inference_profile(db: Session, agent) -> AgentInferenceProfile
         and raw_context in context_size_options(provider, current_model)
     ):
         current_context = raw_context
-    elif provider and runtime_type != "opencode":
+    elif provider:
         # A stored size above the model's window means the window (the
         # runtime clamps to it); anything else means the managed default.
         current_context = effective_context_size(provider, current_model, raw_context)
     return AgentInferenceProfile(
         runtime_profile_id=runtime_profile_id,
         revision=getattr(profile, "revision", None),
-        runtime_type=runtime_type,
         provider=provider,
         current_model=current_model,
         current_reasoning_effort=reasoning_effort,
@@ -160,9 +157,6 @@ def normalize_agent_inference_overrides(
 def apply_inference_overrides_to_runtime_metadata(
     metadata: Mapping[str, Any] | None,
     overrides: Mapping[str, Any] | None,
-    *,
-    runtime_type: str,
-    provider: str | None,
 ) -> dict[str, Any]:
     projected = deepcopy(dict(metadata or {}))
     inference = dict(overrides or {})
@@ -178,7 +172,7 @@ def apply_inference_overrides_to_runtime_metadata(
 
     model = str(inference.get("model") or "").strip()
     if model:
-        runtime_model = normalize_model_for_runtime(runtime_type, provider, model) or model
+        runtime_model = normalize_model_for_runtime(model) or model
         projected["model"] = runtime_model
         runtime_profile["model"] = runtime_model
         llm["model"] = runtime_model

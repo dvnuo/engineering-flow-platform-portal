@@ -217,7 +217,7 @@ def test_public_redaction_removes_all_secrets_and_sets_presence_flags():
         "llm": {
             "api_key": "sk-1",
             "oauth": {"type": "oauth", "access": "a", "refresh": "r", "expires": 1, "accountId": "id"},
-            "oauth_by_runtime": {"opencode": {"type": "oauth", "access": "oa", "refresh": "or", "expires": 2}},
+            "oauth_by_runtime": {"legacy": {"type": "oauth", "access": "oa", "refresh": "or", "expires": 2}},
         },
         "github": {"api_token": "ghp_1"},
         "aws": {"username": "aws-user", "password": "aws-password"},
@@ -609,8 +609,8 @@ def test_copilot_legacy_oauth_by_runtime_is_dropped_not_migrated():
         "llm": {
             "provider": "github_copilot",
             "oauth_by_runtime": {
-                "opencode": {"type": "oauth", "access": "O", "refresh": "O", "expires": 0},
-                "native": {"type": "oauth", "access": "N", "refresh": "N", "expires": 0},
+                "legacy": {"type": "oauth", "access": "O", "refresh": "O", "expires": 0},
+                "current": {"type": "oauth", "access": "N", "refresh": "N", "expires": 0},
             },
         }
     }
@@ -642,7 +642,7 @@ def test_non_copilot_provider_does_not_migrate_stale_oauth_token():
             "provider": "openai",
             "model": "gpt-4",
             "oauth_by_runtime": {
-                "opencode": {"type": "oauth", "access": "COPILOT_TOKEN", "refresh": "COPILOT_TOKEN", "expires": 0}
+                "legacy": {"type": "oauth", "access": "COPILOT_TOKEN", "refresh": "COPILOT_TOKEN", "expires": 0}
             },
         }
     }
@@ -727,7 +727,6 @@ def test_runtime_profile_context_projection_drops_tool_restriction_fields():
             "github": {"enabled": True, "api_token": "ghp"},
             "aws": {"enabled": True, "domain": "HBEU", "username": "user", "password": "pw"},
         },
-        runtime_type="native",
         include_portal_sections=False,
         include_llm_credentials=False,
     )
@@ -744,7 +743,7 @@ def test_runtime_profile_context_projection_drops_tool_restriction_fields():
     _assert_cli_instruction_texts(projected["instruction_texts"])
 
 
-def test_native_runtime_profile_context_config_adds_external_cli_instruction_texts():
+def test_runtime_profile_context_config_adds_external_cli_instruction_texts():
     projected = build_runtime_profile_context_config(
         {
             "jira": {
@@ -759,7 +758,6 @@ def test_native_runtime_profile_context_config_adds_external_cli_instruction_tex
             "aws": {"enabled": True, "domain": "HBEU", "username": "aws-user", "password": "aws-password"},
             "git": {"user": {"name": "Bot", "email": "bot@example.com"}},
         },
-        runtime_type="native",
     )
 
     _assert_cli_instruction_texts(projected["instruction_texts"])
@@ -770,7 +768,7 @@ def test_native_runtime_profile_context_config_adds_external_cli_instruction_tex
     assert projected["git"]["user"]["email"] == "bot@example.com"
 
 
-def test_native_runtime_profile_context_config_projects_mobile_profile():
+def test_runtime_profile_context_config_projects_mobile_profile():
     projected = build_runtime_profile_context_config(
         {
             "mobile-auto": {
@@ -783,7 +781,6 @@ def test_native_runtime_profile_context_config_projects_mobile_profile():
                 },
             }
         },
-        runtime_type="native",
     )
 
     _assert_cli_instruction_texts(projected["instruction_texts"])
@@ -791,26 +788,6 @@ def test_native_runtime_profile_context_config_projects_mobile_profile():
     assert projected["mobile-auto"]["browserstack"]["username"] == "bs-user"
     assert projected["mobile-auto"]["browserstack"]["access_key"] == "bs-key"
     assert projected["mobile-auto"]["browserstack"]["local"]["binary"] == "/usr/local/bin/BrowserStackLocal"
-
-
-def test_opencode_runtime_profile_context_config_omits_efp_instruction_texts():
-    projected = build_runtime_profile_context_config(
-        {
-            "jira": {
-                "enabled": True,
-                "instances": [{"name": "Jira", "url": "https://jira.example", "enabled": True}],
-            },
-            "github": {"enabled": True, "api_token": "ghp"},
-            "aws": {"enabled": True, "domain": "HBEU"},
-            "instruction_texts": ["user supplied instruction"],
-        },
-        runtime_type="opencode",
-    )
-
-    assert "instruction_texts" not in projected
-    assert projected["jira"]["enabled"] is True
-    assert projected["github"]["api_token"] == "ghp"
-    assert projected["aws"]["domain"] == "HBEU"
 
 
 def test_llm_max_steps_is_kept_within_range_and_dropped_otherwise():

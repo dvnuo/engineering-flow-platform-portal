@@ -107,7 +107,7 @@ def test_chat_payload_enrichment_applies_metadata_and_model_override():
         },
     }
     class _User: pass
-    enriched = proxy._enrich_chat_payload_with_runtime_metadata(payload, metadata, _User(), runtime_type='native')
+    enriched = proxy._enrich_chat_payload_with_runtime_metadata(payload, metadata, _User())
     assert enriched['metadata']['provider'] == 'openai'
     assert enriched['metadata']['provider'] != 'browser-forged'
     assert enriched['metadata']['runtime_profile']['config']['github']['api_token'] == 'portal-token'
@@ -136,7 +136,6 @@ def test_chat_payload_enrichment_projects_all_request_inference_overrides():
         },
         metadata,
         object(),
-        runtime_type="native",
         inference_overrides={
             "model": "gpt-5.6-sol",
             "reasoning_effort": "xhigh",
@@ -220,7 +219,7 @@ def test_runtime_metadata_carries_concise_runtime_profile_context(monkeypatch):
 
     metadata = RuntimeExecutionContextService().build_runtime_metadata(
         db=object(),
-        agent=SimpleNamespace(id="agent-1", runtime_profile_id="rp-1", runtime_type="native"),
+        agent=SimpleNamespace(id="agent-1", runtime_profile_id="rp-1"),
     )
     cfg = metadata["runtime_profile"]["config"]
 
@@ -268,7 +267,7 @@ def test_runtime_metadata_drops_tool_selection_and_authorization_metadata(monkey
 
     metadata = RuntimeExecutionContextService().build_runtime_metadata(
         db=object(),
-        agent=SimpleNamespace(id="agent-1", runtime_profile_id="rp-native", runtime_type="native"),
+        agent=SimpleNamespace(id="agent-1", runtime_profile_id="rp-native"),
     )
     cfg = metadata["runtime_profile"]["config"]
 
@@ -295,7 +294,7 @@ def test_runtime_metadata_keeps_default_llm_when_profile_only_has_old_tool_field
 
     metadata = RuntimeExecutionContextService().build_runtime_metadata(
         db=object(),
-        agent=SimpleNamespace(id="agent-1", runtime_profile_id="rp-tools-only", runtime_type="native"),
+        agent=SimpleNamespace(id="agent-1", runtime_profile_id="rp-tools-only"),
     )
     cfg = metadata["runtime_profile"]["config"]
 

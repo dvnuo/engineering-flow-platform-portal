@@ -158,15 +158,12 @@ def test_sanitize_keeps_credentials_and_drops_profile_managed_connection_fields(
 
 def test_projection_maps_ai_platform_and_preserves_block():
     canonical = build_canonical_profile_config(_ai_profile(), settings=_ai_settings())
-    nat = project_canonical_for_runtime(canonical, "native")["llm"]
-    oc = project_canonical_for_runtime(canonical, "opencode")["llm"]
-    assert nat["provider"] == "ai_platform" and nat["model"] == "gpt-5.4"
-    assert oc["provider"] == "ai-platform" and oc["model"] == "ai-platform/gpt-5.4"
-    assert nat["ai_platform"]["chat"]["host"] == "https://chat.int"
-    assert nat["ai_platform"]["ib2b"]["uri"] == "/dsp/token"
-    assert nat["ai_platform"]["auth"]["trust_token_header"] == "X-Trust"
-    assert nat["ai_platform"]["auth"]["password"] == "pw"
-    assert oc["ai_platform"]["auth"]["password"] == "pw"
+    llm = project_canonical_for_runtime(canonical)["llm"]
+    assert llm["provider"] == "ai_platform" and llm["model"] == "gpt-5.4"
+    assert llm["ai_platform"]["chat"]["host"] == "https://chat.int"
+    assert llm["ai_platform"]["ib2b"]["uri"] == "/dsp/token"
+    assert llm["ai_platform"]["auth"]["trust_token_header"] == "X-Trust"
+    assert llm["ai_platform"]["auth"]["password"] == "pw"
 
 
 def test_public_redaction_hides_ai_platform_password_and_token():
@@ -202,8 +199,8 @@ def test_projection_fills_usercase_into_responses_path():
     # profile credential and the chat endpoint stays untouched.
     assert ai_platform["responses"] == {"host": "https://chat.int", "uri": "/v1/uc/responses"}
     assert ai_platform["chat"] == {"host": "https://chat.int", "uri": "/v1/api/v1/chat/completions"}
-    # Both runtimes receive the block; OpenCode ignores it, native prefers it.
-    assert project_canonical_for_runtime(canonical, "opencode")["llm"]["ai_platform"]["responses"]["uri"] == "/v1/uc/responses"
+    # The runtime receives the block and prefers the Responses endpoint.
+    assert project_canonical_for_runtime(canonical)["llm"]["ai_platform"]["responses"]["uri"] == "/v1/uc/responses"
 
 
 def test_projection_url_encodes_the_usercase_placeholder():
@@ -221,7 +218,7 @@ def test_projection_drops_placeholder_endpoint_when_profile_has_no_usercase():
     canonical = build_canonical_profile_config(profile, settings=settings)
     ai_platform = canonical["llm"]["ai_platform"]
     # A literal "{usercase}" must never reach a runtime; falling back to chat
-    # is what the native runtime does when no responses endpoint is present.
+    # is what the runtime does when no responses endpoint is present.
     assert "responses" not in ai_platform
     assert ai_platform["chat"]["uri"] == "/v1/api/v1/chat/completions"
 

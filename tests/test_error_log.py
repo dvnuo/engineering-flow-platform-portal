@@ -114,7 +114,7 @@ def test_a_run_that_ends_failed_or_stale_is_logged_once_with_its_context():
         _admin, member, agent = _seed(db)
         repo = AgentExecutionRepository(db)
         execution = repo.create(
-            agent_id=agent.id, kind="chat", status="running", runtime_type="native", owner_user_id=member.id,
+            agent_id=agent.id, kind="chat", status="running", owner_user_id=member.id,
             created_by_user_id=member.id, session_id="s-1", model="gpt-6.1-sol",
         )
         repo.mark_status(execution, status="failed", error_code="chat_failed", error_message="Copilot returned 429: rate limited", runtime_status_code=429)
@@ -125,15 +125,15 @@ def test_a_run_that_ends_failed_or_stale_is_logged_once_with_its_context():
         assert (event.source, event.severity, event.code) == ("execution", "error", "chat_failed")
         assert event.message == "Copilot returned 429: rate limited"
         assert (event.agent_id, event.user_id, event.execution_id, event.session_id) == (agent.id, member.id, execution.id, "s-1")
-        assert (event.model, event.kind, event.runtime_type) == ("gpt-6.1-sol", "chat", "native")
+        assert (event.model, event.kind, event.runtime_type) == ("gpt-6.1-sol", "chat", None)
         assert "runtime_status_code: 429" in event.detail
 
-        stale = repo.create(agent_id=agent.id, kind="async_task", status="running", runtime_type="native", owner_user_id=member.id, created_by_user_id=member.id)
+        stale = repo.create(agent_id=agent.id, kind="async_task", status="running", owner_user_id=member.id, created_by_user_id=member.id)
         repo.mark_status(stale, status="stale", error_code="runtime_task_missing", error_message="Runtime no longer has this task")
         warning = db.scalars(select(ErrorEvent).where(ErrorEvent.execution_id == stale.id)).one()
         assert warning.severity == "warning" and warning.code == "runtime_task_missing"
 
-        fine = repo.create(agent_id=agent.id, kind="chat", status="running", runtime_type="native", owner_user_id=member.id, created_by_user_id=member.id)
+        fine = repo.create(agent_id=agent.id, kind="chat", status="running", owner_user_id=member.id, created_by_user_id=member.id)
         repo.mark_status(fine, status="succeeded")
         assert _count(db) == 2
     finally:
@@ -152,7 +152,7 @@ def test_an_assistant_whose_runtime_failed_is_logged_with_its_owner():
         db.commit()
         event = db.scalars(select(ErrorEvent)).one()
         assert (event.source, event.code, event.message) == ("assistant", "start", "ImagePullBackOff: registry refused")
-        assert (event.agent_id, event.agent_name, event.user_id, event.runtime_type) == (agent.id, "Release assistant", member.id, "native")
+        assert (event.agent_id, event.agent_name, event.user_id, event.runtime_type) == (agent.id, "Release assistant", member.id, None)
     finally:
         db.close()
 

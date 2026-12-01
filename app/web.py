@@ -37,12 +37,6 @@ from sqlalchemy.orm import Session
 from app.db import SessionLocal, get_db
 from app.services.model_catalog_service import current_catalog
 from app.repositories.agent_execution_repo import AgentExecutionRepository
-from app.contracts.runtime_type import (
-    RUNTIME_TYPE_DESCRIPTIONS,
-    RUNTIME_TYPE_LABELS,
-    normalize_enabled_runtime_types,
-    pick_enabled_runtime_type,
-)
 from app.repositories.agent_repo import AgentRepository
 from app.repositories.audit_repo import AuditRepository
 from app.repositories.assistant_type_repo import AssistantTypeRepository
@@ -681,7 +675,6 @@ def _execution_context_for_task(db, task) -> tuple[list[tuple[str, object]], str
 
     items: list[tuple[str, object]] = [
         (N_("Execution Status"), getattr(execution, "status", None) or "-"),
-        (N_("Runtime Type"), getattr(execution, "runtime_type", None) or "-"),
         (N_("Runtime Task ID"), getattr(execution, "runtime_task_id", None) or "-"),
         (N_("Request ID"), getattr(execution, "request_id", None) or getattr(task, "runtime_request_id", None) or "-"),
         (N_("Last Heartbeat"), getattr(execution, "heartbeat_at", None) or "-"),
@@ -2880,33 +2873,6 @@ def unauthorized_page(request: Request):
     )
 
 
-def _enabled_runtime_types() -> tuple[str, ...]:
-    return normalize_enabled_runtime_types(get_settings().enabled_runtime_types)
-
-
-def runtime_type_label(runtime_type: str) -> str:
-    """RUNTIME_TYPE_LABELS[runtime_type] in the request's language.
-
-    The keys are spelled out per marker because scripts/i18n_check.py reads
-    them from the source; tests pin them to the English constants, which
-    /api/agents/defaults keeps serving untranslated.
-    """
-    if runtime_type == "native":
-        return t("EFP Native Runtime")
-    if runtime_type == "opencode":
-        return t("OpenCode Runtime")
-    return RUNTIME_TYPE_LABELS.get(runtime_type, runtime_type)
-
-
-def runtime_type_description(runtime_type: str) -> str:
-    """RUNTIME_TYPE_DESCRIPTIONS[runtime_type] in the request's language (see runtime_type_label)."""
-    if runtime_type == "native":
-        return t("Use the native EFP Python runtime.")
-    if runtime_type == "opencode":
-        return t("Use the opencode runtime adapter.")
-    return RUNTIME_TYPE_DESCRIPTIONS.get(runtime_type, "")
-
-
 def _role_label(role: str | None) -> str:
     """The role word under the account button."""
     if role == ROLE_SYSTEM_ADMIN:
@@ -2928,24 +2894,6 @@ def _member_group_name(db, user) -> str:
 
 def _user_for_profile(db, runtime_profile):
     return UserRepository(db).get_by_id(getattr(runtime_profile, "owner_user_id", None)) if runtime_profile else None
-
-
-def _create_runtime_type_options() -> list[dict]:
-    """Engine cards for the create-assistant wizard as first rendered, before
-    /api/agents/defaults answers: only the markers this Portal offers, with the
-    default preselected. The wizard later re-renders the same set from the
-    defaults payload, so both views obey ENABLED_RUNTIME_TYPES."""
-    enabled = _enabled_runtime_types()
-    preselected = pick_enabled_runtime_type(get_settings().default_runtime_type, enabled)
-    return [
-        {
-            "value": marker,
-            "label": runtime_type_label(marker),
-            "description": runtime_type_description(marker),
-            "checked": marker == preselected,
-        }
-        for marker in enabled
-    ]
 
 
 @router.get("/app")
@@ -2999,7 +2947,6 @@ def app_page(request: Request):
             # Apps (APPS_ENABLED): the rail entry, its section and apps.js are
             # in the page only while the feature is on.
             "apps_enabled": bool(getattr(get_settings(), "apps_enabled", False)),
-            "create_runtime_type_options": _create_runtime_type_options(),
             # What the composer may attach (EFP_CHAT_UPLOAD_EXTENSIONS /
             # EFP_MAX_UPLOAD_MB): the file picker's accept list and the JSON
             # chat_ui.js reads for its client-side check.
@@ -3626,7 +3573,6 @@ async def app_assistant_types_panel(request: Request):
             {
                 "request": request,
                 "assistant_types": AssistantTypeRepository(db).list_all(),
-                "runtime_types": list(_enabled_runtime_types()),
                 "icon_choices": ASSISTANT_TYPE_ICONS,
                 "default_icon": DEFAULT_ASSISTANT_TYPE_ICON,
                 "default_agent_settings_repo_url": settings.default_agent_settings_repo_url or "",
@@ -4208,10 +4154,9 @@ def _annotate_skill_for_panel(db, agent, raw_skill) -> dict:
     permission_state = _normalize_permission_state(_skill_field(payload, "permission_state") or metadata.get("permission_state") or runtime_detail.get("permission_state") or "unknown")
     # Transitional parser for older runtime skill payloads; Portal exposes only runtime_compatibility.
     runtime_compatibility = _normalize_runtime_compatibility(
-        _skill_field(payload, "runtime_compatibility", "compatibility", "opencode_compatibility")
+        _skill_field(payload, "runtime_compatibility", "compatibility")
         or metadata.get("runtime_compatibility")
         or metadata.get("compatibility")
-        or metadata.get("opencode_compatibility")
         or runtime_detail.get("runtime_compatibility")
         or "unknown"
     )
@@ -4429,7 +4374,7 @@ async def agent_files_upload(agent_id: str, request: Request):
 
         if status_code == 404:
             # The runtime image predates the chat attachment API (it was
-            # missing from the native runtime between the v2 rewrite and its
+            # missing from the runtime between the v2 rewrite and its
             # restoration); say so instead of echoing a bare "Not Found".
             raise HTTPException(
                 status_code=502,
@@ -4669,7 +4614,6 @@ async def app_connector_test(request: Request, connector_type: str, target: str)
         ok, message = await runtime_profile_test_service.run_test(
             target,
             config_payload,
-            runtime_type=(form.get("test_runtime_type") or "native"),
             # The Proxy panel tests one card at a time (chat_ui.js sends its name).
             proxy_name=(form.get("proxy_test_name") or "").strip() or None,
         )

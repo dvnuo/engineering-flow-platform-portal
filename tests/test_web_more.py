@@ -1045,7 +1045,7 @@ function makeRoot(runtimeKey = "native") {{
     }}
   }};
 }}
-const root = makeRoot("opencode");
+const root = makeRoot();
 
 async function fetch(url, options) {{
   fetchCalls.push({{ url, options }});
@@ -1325,7 +1325,7 @@ def test_skills_panel_template_behavior_for_disabled_and_enabled_skills():
     html = tpl.render(
         {
             "skills": [
-                {"name": "unsupported_skill", "description": "No opencode support", "catalog_available": True, "permission_state": "allowed", "runtime_compatibility": "unsupported", "disabled": True, "disabled_reason": "Unsupported by this runtime", "prompt_only": False},
+                {"name": "unsupported_skill", "description": "No runtime support", "catalog_available": True, "permission_state": "allowed", "runtime_compatibility": "unsupported", "disabled": True, "disabled_reason": "Unsupported by this runtime", "prompt_only": False},
                 {"name": "permission_denied", "description": "Denied", "catalog_available": True, "permission_state": "denied", "runtime_compatibility": "full", "disabled": True, "disabled_reason": "Denied by runtime permission", "prompt_only": False},
                 {"name": "prompt_only_skill", "description": "Prompt only", "catalog_available": True, "permission_state": "ask", "runtime_compatibility": "prompt_only", "disabled": False, "disabled_reason": "", "prompt_only": True},
                 {"name": "full_skill", "description": "Full support", "catalog_available": True, "permission_state": "allowed", "runtime_compatibility": "full", "disabled": False, "disabled_reason": "", "prompt_only": False},
@@ -1337,7 +1337,7 @@ def test_skills_panel_template_behavior_for_disabled_and_enabled_skills():
     assert "data-skill-command=\"/prompt_only_skill\"" in html
     assert "data-skill-command=\"/full_skill\"" in html
     assert "Prompt-only in this runtime." in html
-    assert "No opencode support" in html
+    assert "No runtime support" in html
     assert "portal-status-badge" in html
 
 
@@ -1590,8 +1590,7 @@ async function fetch(url, options) {{
   return {{ ok: true, json: async () => ({{
     status: 'authorized',
     oauth: {{ type: 'oauth', access: 'gho_SECRET1234', refresh: 'gho_SECRET1234', expires: 0 }},
-    oauth_summary: {{ present: true, type: 'oauth', runtime_type: 'opencode', token_prefix: 'gho_', token_suffix: '1234', token_length: 14 }},
-    runtime_type: 'opencode'
+    oauth_summary: {{ present: true, type: 'oauth', token_prefix: 'gho_', token_suffix: '1234', token_length: 14 }}
   }}) }};
 }}
 global.fetch = fetch;

@@ -23,5 +23,5 @@ to work; you do not share one with a colleague.
 
 Simple mode asks for a name and a type. That is enough for almost everyone.
 
-Advanced setup exposes the engine and the behavior and skill branches. Use it
-only if you have been told to.
+Advanced setup exposes the behavior and skill branches. Use it only if you
+have been told to.

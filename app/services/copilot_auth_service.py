@@ -18,12 +18,6 @@ COPILOT_DEVICE_CODE_URL = f"{COPILOT_GITHUB_OAUTH_BASE_URL}/login/device/code"
 COPILOT_ACCESS_TOKEN_URL = f"{COPILOT_GITHUB_OAUTH_BASE_URL}/login/oauth/access_token"
 
 
-def normalize_copilot_runtime_type(value: str | None) -> str:
-    raw = str(value or "").strip().lower()
-    if not raw or raw == "native":
-        return "native"
-    raise ValueError("runtime_type is fixed to native")
-
 _pending_authorizations: dict[str, dict[str, Any]] = {}
 
 
@@ -53,9 +47,8 @@ class CopilotAuthService:
         for auth_id in expired_ids:
             _pending_authorizations.pop(auth_id, None)
 
-    async def start_authorization(self, user_id: str, github_base_url: str | None, runtime_type: str | None = None) -> tuple[int, dict]:
+    async def start_authorization(self, user_id: str, github_base_url: str | None) -> tuple[int, dict]:
         self._cleanup_expired()
-        runtime_type_normalized = normalize_copilot_runtime_type(runtime_type)
         # GitHub Copilot OAuth must always use public github.com.
         # Do not reuse runtime profile github.base_url/GHE here.
         _ = github_base_url
@@ -85,24 +78,23 @@ class CopilotAuthService:
         created_at = self._utc_now()
         _pending_authorizations[auth_id] = {
             "auth_id": auth_id, "user_id": str(user_id), "device_code": data.get("device_code", ""), "user_code": data.get("user_code", ""),
-            "verification_uri": data.get("verification_uri", ""), "oauth_base_url": oauth_base_url, "access_token_url": access_token_url, "runtime_type": runtime_type_normalized, "client_id": COPILOT_OAUTH_CLIENT_ID,
+            "verification_uri": data.get("verification_uri", ""), "oauth_base_url": oauth_base_url, "access_token_url": access_token_url, "client_id": COPILOT_OAUTH_CLIENT_ID,
             "expires_at": created_at + timedelta(seconds=expires_in), "interval": interval, "status": "pending", "oauth": None, "created_at": created_at,
             "latest_check": datetime.utcnow().timestamp(),
         }
         return 200, {"auth_id": auth_id, "device_code": data.get("device_code", ""), "user_code": data.get("user_code", ""),
                      "verification_url": data.get("verification_uri", ""), "verification_complete_url": data.get("verification_uri_complete") or data.get("verification_uri") or "",
-                     "expires_in": expires_in, "interval": interval, "runtime_type": runtime_type_normalized}
+                     "expires_in": expires_in, "interval": interval}
 
 
     @staticmethod
-    def _oauth_summary(oauth: dict | None, runtime_type: str) -> dict:
+    def _oauth_summary(oauth: dict | None) -> dict:
         token = str((oauth or {}).get("access") or (oauth or {}).get("refresh") or "").strip()
         token_len = len(token)
         safe_edges = token_len > 8
         summary = {
             "present": bool(token),
             "type": "oauth",
-            "runtime_type": normalize_copilot_runtime_type(runtime_type),
             "token_prefix": token[:4] if safe_edges else "",
             "token_suffix": token[-4:] if safe_edges else "",
             "token_length": token_len,
@@ -134,7 +126,7 @@ class CopilotAuthService:
         if record.get("status") == "authorized" and isinstance(record.get("oauth"), dict):
             oauth = record["oauth"]
             _pending_authorizations.pop(auth_id, None)
-            return 200, {"status": "authorized", "oauth": oauth, "oauth_summary": self._oauth_summary(oauth, record.get("runtime_type", "native")), "token": oauth.get("access", ""), "runtime_type": record.get("runtime_type", "native")}
+            return 200, {"status": "authorized", "oauth": oauth, "oauth_summary": self._oauth_summary(oauth), "token": oauth.get("access", "")}
 
         try:
             async with httpx.AsyncClient(**github_client_kwargs()) as client:
@@ -167,7 +159,7 @@ class CopilotAuthService:
             record["status"] = "authorized"
             record["oauth"] = oauth
             _pending_authorizations.pop(auth_id, None)
-            return 200, {"status": "authorized", "oauth": oauth, "oauth_summary": self._oauth_summary(oauth, record.get("runtime_type", "native")), "token": access_token, "runtime_type": record.get("runtime_type", "native")}
+            return 200, {"status": "authorized", "oauth": oauth, "oauth_summary": self._oauth_summary(oauth), "token": access_token}
 
         return 200, {"status": "failed", "message": sanitize_exception_message(error or f"GitHub API returned {response.status_code}")}
 

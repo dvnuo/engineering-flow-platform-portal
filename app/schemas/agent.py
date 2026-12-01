@@ -3,7 +3,6 @@ from datetime import datetime
 from pydantic import BaseModel, Field, field_validator
 from typing import Optional
 
-from app.contracts.runtime_type import ALLOWED_RUNTIME_TYPES, normalize_runtime_type, normalize_runtime_type_or_default
 from app.utils.git_urls import normalize_git_repo_url
 
 ALLOWED_AGENT_TYPES = {"workspace", "specialist", "task"}
@@ -13,7 +12,6 @@ class AgentCreateRequest(BaseModel):
     model_config = {"extra": "ignore"}
     name: str
     image: Optional[str] = None
-    runtime_type: str = "native"
     repo_url: Optional[str] = None  # deprecated, ignored
     branch: Optional[str] = None  # deprecated, ignored
     agent_settings_repo_url: Optional[str] = None
@@ -49,19 +47,11 @@ class AgentCreateRequest(BaseModel):
         normalized = value.strip()
         return normalized or None
 
-    @field_validator("runtime_type")
-    @classmethod
-    def validate_runtime_type(cls, value: Optional[str]) -> str:
-        if value is None:
-            return "native"
-        return normalize_runtime_type(value)
-
 
 class AgentUpdateRequest(BaseModel):
     model_config = {"extra": "ignore"}
     name: Optional[str] = None
     image: Optional[str] = None
-    runtime_type: Optional[str] = None
     repo_url: Optional[str] = None  # deprecated, ignored
     branch: Optional[str] = None  # deprecated, ignored
     agent_settings_repo_url: Optional[str] = None
@@ -97,13 +87,6 @@ class AgentUpdateRequest(BaseModel):
             return None
         normalized = value.strip()
         return normalized or None
-
-    @field_validator("runtime_type")
-    @classmethod
-    def validate_runtime_type(cls, value: Optional[str]) -> Optional[str]:
-        if value is None:
-            return None
-        return normalize_runtime_type(value)
 
 
 class AgentDeleteResponse(BaseModel):
@@ -191,7 +174,6 @@ class AgentStatusBatchResponse(BaseModel):
 class AgentChatModelProfileResponse(BaseModel):
     runtime_profile_id: Optional[str] = None
     revision: Optional[int] = None
-    runtime_type: str = "native"
     provider: str = ""
     current_model: str = ""
     current_reasoning_effort: str = "medium"
@@ -236,7 +218,6 @@ class AgentResponse(BaseModel):
     status: str
     visibility: str
     image: str
-    runtime_type: str = "native"
     repo_url: Optional[str] = None
     branch: Optional[str] = None
     agent_settings_repo_url: Optional[str] = None
@@ -264,10 +245,6 @@ class AgentResponse(BaseModel):
     @classmethod
     def normalize_repo_url(cls, value: Optional[str]) -> Optional[str]:
         return normalize_git_repo_url(value)
-    @field_validator("runtime_type", mode="before")
-    @classmethod
-    def validate_response_runtime_type(cls, value: Optional[str]) -> str:
-        return normalize_runtime_type_or_default(value)
 
     class Config:
         from_attributes = True

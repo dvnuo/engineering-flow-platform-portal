@@ -96,7 +96,7 @@ def test_rollups_take_an_app_dimension_with_the_empty_sentinel(migrated):
 
     with Session(engine) as db:
         # An assistant's row is written without naming an app, as before.
-        db.add(UsageDailyRollup(day=date(2026, 11, 15), user_id=1, agent_id="agent-1", runtime_type="native", kind="chat", model="gpt"))
+        db.add(UsageDailyRollup(day=date(2026, 11, 15), user_id=1, agent_id="agent-1", kind="chat", model="gpt"))
         # Two apps of one member on the same day and model are two rows.
         db.add(UsageDailyRollup(day=date(2026, 11, 15), user_id=1, app_id="app-a", runtime_type="app", kind="llm", model="gpt"))
         db.add(UsageDailyRollup(day=date(2026, 11, 15), user_id=1, app_id="app-b", runtime_type="app", kind="llm", model="gpt"))

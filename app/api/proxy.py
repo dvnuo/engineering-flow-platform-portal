@@ -356,7 +356,6 @@ def _enrich_chat_payload_with_runtime_metadata(
     payload: dict,
     runtime_metadata: dict,
     user,
-    runtime_type: str = "",
     inference_overrides: dict | None = None,
     reply_language=None,
 ) -> dict:
@@ -377,12 +376,11 @@ def _enrich_chat_payload_with_runtime_metadata(
     if portal_user:
         runtime_metadata["portal_user"] = portal_user
 
-    provider = runtime_metadata.get("provider") if isinstance(runtime_metadata, dict) else None
     if inference_overrides is None:
         enriched["metadata"] = runtime_metadata
         model_override = enriched.get("model_override")
         if isinstance(model_override, str) and model_override.strip():
-            full_model = normalize_model_for_runtime(runtime_type, provider, model_override.strip())
+            full_model = normalize_model_for_runtime(model_override.strip())
             if full_model:
                 enriched["metadata"]["model"] = full_model
         return enriched
@@ -396,12 +394,7 @@ def _enrich_chat_payload_with_runtime_metadata(
     max_context_tokens = enriched.get("max_context_tokens")
     if isinstance(max_context_tokens, int) and not isinstance(max_context_tokens, bool):
         inferred.setdefault("max_context_tokens", max_context_tokens)
-    enriched["metadata"] = apply_inference_overrides_to_runtime_metadata(
-        runtime_metadata,
-        inferred,
-        runtime_type=runtime_type,
-        provider=provider,
-    )
+    enriched["metadata"] = apply_inference_overrides_to_runtime_metadata(runtime_metadata, inferred)
     return enriched
 
 
@@ -465,9 +458,9 @@ def _normalize_and_validate_inference_overrides_for_agent(
         normalized["model_override"] = overrides["model"]
     else:
         normalized.pop("model_override", None)
-    # A runtime that reads ``model`` (the opencode adapter, the native edit
-    # endpoint) must see the validated value, never a raw one riding along
-    # next to a validated ``model_override``.
+    # An endpoint that reads ``model`` (the runtime's edit endpoint) must see
+    # the validated value, never a raw one riding along next to a validated
+    # ``model_override``.
     if "model" in normalized:
         if "model" in overrides:
             normalized["model"] = overrides["model"]
@@ -583,7 +576,6 @@ async def proxy_agent(
                 parsed_payload,
                 runtime_metadata,
                 user,
-                runtime_type=getattr(agent, "runtime_type", None),
                 inference_overrides=inference_overrides,
                 # The member's saved language, else the browser's: what the
                 # runtime's "Reply language" prompt block is built from.

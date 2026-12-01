@@ -81,10 +81,10 @@ APP_LOGGER_NAME = "app"
 EXPORT_COLUMNS = (
     "id", "occurred_at", "last_seen_at", "count", "severity", "source", "code", "message",
     "member", "username", "agent_name", "agent_id", "execution_id", "task_id", "session_id",
-    "runtime_type", "model", "kind", "request_path", "logger_name", "trace_id", "detail",
+    "model", "kind", "request_path", "logger_name", "trace_id", "detail",
 )
 CONTEXT_FIELDS = (
-    ("Member", "member"), ("Assistant", "agent_name"), ("Runtime", "runtime_type"), ("Model", "model"),
+    ("Member", "member"), ("Assistant", "agent_name"), ("Model", "model"),
     ("Kind", "kind"), ("Session", "session_id"), ("Execution", "execution_id"), ("Task", "task_id"),
     ("Request", "request_path"), ("Logger", "logger_name"), ("Trace", "trace_id"),
 )
@@ -209,7 +209,6 @@ def record_error(
     execution_id: str | None = None,
     task_id: str | None = None,
     session_id: str | None = None,
-    runtime_type: str | None = None,
     model: str | None = None,
     kind: str | None = None,
     request_path: str | None = None,
@@ -233,7 +232,7 @@ def record_error(
             return _record(
                 db, source=source, message=message, severity=severity, code=code, detail=detail,
                 user_id=user_id, agent_id=agent_id, agent_name=agent_name, execution_id=execution_id,
-                task_id=task_id, session_id=session_id, runtime_type=runtime_type, model=model, kind=kind,
+                task_id=task_id, session_id=session_id, model=model, kind=kind,
                 request_path=request_path, logger_name=logger_name, trace_id=trace_id, occurred_at=occurred_at,
                 dedup_window_seconds=dedup_window_seconds, commit=commit,
             )
@@ -248,7 +247,7 @@ def record_error(
 
 
 def _record(db: Session, *, source, message, severity, code, detail, user_id, agent_id, agent_name, execution_id,
-            task_id, session_id, runtime_type, model, kind, request_path, logger_name, trace_id, occurred_at,
+            task_id, session_id, model, kind, request_path, logger_name, trace_id, occurred_at,
             dedup_window_seconds, commit) -> ErrorEvent:
     source = normalize_source(source) or SOURCE_PORTAL
     severity = severity if severity in SEVERITIES else SEVERITY_ERROR
@@ -304,7 +303,6 @@ def _record(db: Session, *, source, message, severity, code, detail, user_id, ag
         execution_id=_cut(execution_id, 36),
         task_id=_cut(task_id, 36),
         session_id=_cut(session_id, 128),
-        runtime_type=_cut(runtime_type, 32),
         model=_cut(model, 128),
         kind=_cut(kind, 64),
         request_path=request_path,
@@ -519,7 +517,6 @@ class ErrorLogService:
             "execution_id": event.execution_id or "",
             "task_id": event.task_id or "",
             "session_id": event.session_id or "",
-            "runtime_type": event.runtime_type or "",
             "model": event.model or "",
             "kind": event.kind or "",
             "request_path": event.request_path or "",

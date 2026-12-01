@@ -13,8 +13,8 @@ member table counts them.
 
 The model calls of apps (``app_executions`` of kind ``llm``, written by the SDK
 API) are rolled up next to the assistants' runs: one row per day, app and
-model for the app's owner, with ``runtime_type = "app"``, ``kind = "app_llm"``
-and ``app_id`` set (``agent_id`` is ""). Credits are the provider's own
+model for the app's owner, with ``kind = "app_llm"`` and ``app_id`` set
+(``agent_id`` is ""). Credits are the provider's own
 charge; a provider that reports none counts none. They are pruned by
 ``prune_app_executions`` with the same retention, after their days are rolled
 up; the connector requests in the same table go with them.
@@ -47,7 +47,8 @@ DEFAULT_ROLLUP_WINDOW_DAYS = 3
 DEFAULT_RETENTION_DAYS = 365
 PERIOD_DAYS_OPTIONS = (7, 30, 90)
 RECENT_REFRESH_SECONDS = 300
-# How an app's model calls appear in the rollups.
+# How an app's model calls appear in the rollups. APP_RUNTIME_TYPE fills the
+# rows' unread ``runtime_type`` column and names an app among the top assistants.
 APP_RUNTIME_TYPE = "app"
 APP_LLM_KIND = "app_llm"
 APP_EXECUTION_KIND_LLM = "llm"
@@ -114,7 +115,6 @@ class UsageRollupService:
             select(
                 AgentExecution.created_by_user_id,
                 AgentExecution.agent_id,
-                AgentExecution.runtime_type,
                 AgentExecution.kind,
                 AgentExecution.model,
                 AgentExecution.status,
@@ -133,7 +133,6 @@ class UsageRollupService:
             key = (
                 int(row.created_by_user_id or 0),
                 str(row.agent_id or ""),
-                str(row.runtime_type or "")[:32],
                 str(row.kind or "")[:32],
                 str(row.model or "")[:128],
             )
@@ -159,13 +158,12 @@ class UsageRollupService:
         # The assistants' rows only: an app's rows are recomputed below, from their own table.
         self.db.execute(delete(UsageDailyRollup).where(UsageDailyRollup.day == day, UsageDailyRollup.app_id == ""))
         now = datetime.utcnow()
-        for (user_id, agent_id, runtime_type, kind, model), bucket in buckets.items():
+        for (user_id, agent_id, kind, model), bucket in buckets.items():
             self.db.add(
                 UsageDailyRollup(
                     day=day,
                     user_id=user_id,
                     agent_id=agent_id,
-                    runtime_type=runtime_type,
                     kind=kind,
                     model=model,
                     executions=bucket.executions,
@@ -399,7 +397,6 @@ class UsageRollupService:
 
         by_kind = _breakdown(R.kind, label="kind")
         by_model = _breakdown(R.model, label="model", limit=12)
-        by_runtime = _breakdown(R.runtime_type, label="runtime_type")
 
         member_rows = self.db.execute(
             select(R.user_id, User.username, User.nickname, *sums)
@@ -459,7 +456,6 @@ class UsageRollupService:
             "daily": daily,
             "by_kind": by_kind,
             "by_model": by_model,
-            "by_runtime": by_runtime,
             "top_members": top_members,
             "top_assistants": top_assistants,
         }
@@ -485,7 +481,6 @@ class UsageRollupService:
                     "user_id": rollup.user_id or "",
                     "username": username or "",
                     "agent_id": rollup.agent_id,
-                    "runtime_type": rollup.runtime_type,
                     "kind": rollup.kind,
                     "model": rollup.model,
                     "executions": rollup.executions,
@@ -499,7 +494,7 @@ class UsageRollupService:
                     "actual_credits": rollup.actual_credits,
                     "credits": rollup.credits,
                     "duration_seconds": rollup.duration_seconds,
-                    # An app's model calls (runtime_type "app"): which app, by id and by name.
+                    # An app's model calls: which app, by id and by name.
                     "app_id": rollup.app_id,
                     "app": (app_name or rollup.app_id) if rollup.app_id else "",
                 }
@@ -537,7 +532,6 @@ class UsageRollupService:
                     "username": username or "",
                     "user_id": execution.created_by_user_id or "",
                     "agent": agent_name or execution.agent_id,
-                    "runtime_type": execution.runtime_type or "",
                     "kind": execution.kind,
                     "status": execution.status,
                     "terminal_reason": execution.terminal_reason or "",
@@ -575,7 +569,6 @@ class UsageRollupService:
                     "username": username or "",
                     "user_id": call.owner_user_id or "",
                     "agent": app_name or call.app_id,
-                    "runtime_type": APP_RUNTIME_TYPE,
                     "kind": APP_LLM_KIND,
                     "status": call.status,
                     "terminal_reason": call.error_code or "",

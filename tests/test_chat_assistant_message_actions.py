@@ -243,7 +243,6 @@ def test_message_mutation_failure_uses_friendly_runtime_error_helper():
     js_source = _chat_ui_js_source()
 
     assert "function getRuntimeMutationErrorMessage" in js_source
-    assert "unsupported_by_opencode_adapter_mvp" in js_source
     assert "This runtime does not support retry/edit yet" in js_source
 
     retry_start = js_source.find("async function retryAssistantMessage")
@@ -1033,7 +1032,7 @@ def test_get_runtime_mutation_error_message_behavior():
 {helper}
 const unsupported = getRuntimeMutationErrorMessage(
   {{ status: 501 }},
-  {{ error: "unsupported_by_opencode_adapter_mvp" }},
+  {{ error: "not_implemented" }},
   "Failed to delete message",
 );
 const passthrough = getRuntimeMutationErrorMessage(
@@ -1059,7 +1058,7 @@ console.log(JSON.stringify({{ unsupported, passthrough, fallback, friendly }}));
     assert payload["unsupported"] == (
         "This runtime does not support retry/edit yet. Please refresh the session after the runtime is upgraded, or start a new chat."
     )
-    assert payload["unsupported"] != "unsupported_by_opencode_adapter_mvp"
+    assert payload["unsupported"] != "not_implemented"
     assert payload["passthrough"] == "message_not_found"
     assert payload["fallback"] == "Failed to delete message"
     assert "does not support retry/edit yet" in payload["friendly"]

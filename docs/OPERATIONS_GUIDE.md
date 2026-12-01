@@ -15,7 +15,7 @@ For illustrated instructions on signing in, creating assistants, chatting, files
 7. [Connect real assistant runtimes](#7-connect-real-assistant-runtimes)
 8. [Deploy to Kubernetes in the right order](#8-deploy-to-kubernetes-in-the-right-order)
 9. [Manage sign-in and member access](#9-manage-sign-in-and-member-access)
-10. [Configure engines, connectors, repositories, and resources](#10-configure-engines-connectors-repositories-and-resources)
+10. [Configure the runtime image, connectors, repositories, and resources](#10-configure-the-runtime-image-connectors-repositories-and-resources)
 11. [Provide the local bridge connector](#11-provide-the-local-bridge-connector)
 12. [Monitor workers, logs, and availability](#12-monitor-workers-logs-and-availability)
 13. [Back up, upgrade, and recover](#13-back-up-upgrade-and-recover)
@@ -33,7 +33,7 @@ Portal is the website and control plane. It keeps users, allowlist entries, assi
 | Portal | Serves the website, authenticates members, manages assistants and tasks | Python dependencies or the Portal Docker image; a writable database |
 | Database | Stores Portal configuration and metadata | SQLite is the supplied default; persist and back up its file |
 | Kubernetes | Creates assistant Deployments, Services, and per-member connector-settings Secrets | A working cluster, access credentials, permissions, and storage |
-| Runtime image | Runs the native EFP engine or the OpenCode adapter | An image compatible with the Portal/runtime contract |
+| Runtime image | Runs the EFP runtime for each assistant | An image compatible with the Portal/runtime contract |
 | Model provider | Supplies AI inference | Valid GitHub Copilot authorization or deployment-configured AI Platform credentials |
 | Runtime storage | Holds assistant workspaces and runtime state | A suitable persistent volume accessible from the runtime pods |
 | Connectors | Let assistants use services such as GitHub, Jira, or Confluence | Service-specific credentials and network connectivity |
@@ -266,13 +266,13 @@ For a deployment behind a reverse proxy, configure trusted proxy addresses with 
 Before expecting an assistant to answer a prompt, arrange all of the following:
 
 1. A reachable Kubernetes API, with Portal authorized to manage the assistant namespace.
-2. A suitable runtime image for every enabled engine and image-registry access from cluster nodes.
+2. A suitable runtime image and image-registry access from cluster nodes.
 3. Persistent runtime storage and working DNS/networking from Portal to each assistant Service.
 4. Reachable agent-settings and skills repositories, with clone credentials if private.
 5. A member whose **Model provider** connector has valid authorization, plus any other connectors the test needs.
 6. Runtime-to-Portal connectivity when your runtime uses Portal callbacks.
 
-The supported runtime markers are `native` and `opencode`. Both are presented through the Portal runtime contract; the OpenCode adapter's internal port is not the browser's entry point. See the [runtime contract](PORTAL_RUNTIME_CONTRACT.md) for request and ownership boundaries.
+Every assistant runs the EFP runtime, which Portal reaches through the Portal runtime contract on service port 8000; the browser's entry point is Portal, not the runtime Service. See the [runtime contract](PORTAL_RUNTIME_CONTRACT.md) for request and ownership boundaries.
 
 ### Portal inside the cluster
 
@@ -360,7 +360,7 @@ Before applying the Deployment, explicitly configure:
 - `K8S_ENABLED=true`, `K8S_INCLUSTER=true`, and the correct `AGENTS_NAMESPACE`.
 - `PORTAL_INTERNAL_BASE_URL`, for example `http://efp-portal-service.default.svc.cluster.local` with the sample Service port 80.
 - Real SSO settings, or an empty `SSO_ISSUER_URL` to disable SSO. The example company issuer, enterprise SSO URL, and GitHub username suffix are placeholders and must be replaced or cleared.
-- Runtime images, engine availability, repositories, storage, resource limits, and provider configuration as described below.
+- The runtime image, repositories, storage, resource limits, and provider configuration as described below.
 
 Apply your prepared Secrets before creating pods that depend on them. The sample filenames are:
 
@@ -416,7 +416,7 @@ For streaming chat and events, preserve long-lived SSE and WebSocket connections
 ### Step 6: Verify one real assistant end to end
 
 1. Sign in and set up the **Model provider** connector using the [Beginner Guide](BEGINNER_GUIDE.md).
-2. Create one assistant with an enabled engine and start it.
+2. Create one assistant and start it.
 3. Check `kubectl get deployments,pods,services -n efp-agents` and confirm that actual resources appeared.
 4. Confirm the assistant pod becomes Ready. Runtime readiness checks use `GET /ready` on port 8000 and require successful boot-time projection of the connector settings.
 5. Send a small prompt, wait for a real answer, and confirm that its session reopens.
@@ -448,12 +448,12 @@ The connector **Test** buttons probe the model provider, AI Platform for Image a
 
 Use **Administration > User Management** to allow members individually or in bulk, assign `user` or `admin`, review their usage, and revoke access. The allowlist name must match the normalized identity returned by sign-in. SSO uses `preferred_username`, with email as a fallback; GitHub uses the login after any configured suffix normalization.
 
-The panel is one table row per member, sortable by any column. Besides the all-time counts (assistants, tasks, delegations) it shows what each member consumed over the selected period (7, 30 or 90 days): runs, chats, the AI-credits estimate, tokens in and out, and the days with any activity. These come from the Portal's `agent_executions` table, which keeps the tokens, credits and model each run reported on its final payload, so they need no assistant to be running; runs made before this version, or by a runtime image that reports no usage, count as zero. Clicking a member's name opens a drawer under the row with that member's credits per day, their models and kinds of run for the period (`GET /api/users/{user_id}/usage?days=30` returns the same). The access filter's **Inactive in period** option lists members with no run in the period, for reclaiming seats. **Export CSV** writes the rows currently shown with the same columns. `GET /api/users/admin-overview?days=30` returns the same numbers. Credits are Copilot's own charge where the native runtime reported one (`credits_source` = `copilot_usage`) and the price-table estimate otherwise.
+The panel is one table row per member, sortable by any column. Besides the all-time counts (assistants, tasks, delegations) it shows what each member consumed over the selected period (7, 30 or 90 days): runs, chats, the AI-credits estimate, tokens in and out, and the days with any activity. These come from the Portal's `agent_executions` table, which keeps the tokens, credits and model each run reported on its final payload, so they need no assistant to be running; runs made before this version, or by a runtime image that reports no usage, count as zero. Clicking a member's name opens a drawer under the row with that member's credits per day, their models and kinds of run for the period (`GET /api/users/{user_id}/usage?days=30` returns the same). The access filter's **Inactive in period** option lists members with no run in the period, for reclaiming seats. **Export CSV** writes the rows currently shown with the same columns. `GET /api/users/admin-overview?days=30` returns the same numbers. Credits are Copilot's own charge where the runtime reported one (`credits_source` = `copilot_usage`) and the price-table estimate otherwise.
 
-**Administration > Usage** shows the same figures as a page: the period's credits, executions, active members, tokens, failure rate and rework; credits and executions per day; by model, kind and runtime; top members and assistants; quality (durations, failures by model and runtime) and adoption (skills, delegation sources, connectors enabled, time to first chat, join cohorts), with **Export days** / **Export runs** for the CSVs.
+**Administration > Usage** shows the same figures as a page: the period's credits, executions, active members, tokens, failure rate and rework; credits and executions per day; by model and by kind; top members and assistants; quality (durations, failures by model and by kind) and adoption (skills, delegation sources, connectors enabled, time to first chat, join cohorts), with **Export days** / **Export runs** for the CSVs.
 Members see their own figures too: the Usage panel of any assistant opens with their credits this month and over the last 30 days across every assistant, and the Context panel shows the month's credits under the Copilot balance (`GET /api/users/me/usage`). `MEMBER_CREDIT_NOTICE_THRESHOLD` sets a monthly guideline; above it both places say so, without blocking anything.
 
-Platform-wide figures come from `usage_daily_rollups`: one row per day, member, assistant, runtime, kind and model, recomputed from `agent_executions` by a background worker (`USAGE_ROLLUP_WORKER_*`, hourly for the last three days) and on demand for today and yesterday when the Usage data is read. `GET /api/admin/usage/overview?days=30` returns the totals, the daily series, the breakdowns by model, kind and runtime, the top members and assistants, plus quality (failure rate, durations, rework, budget pauses, cache hit ratio) and adoption (skills, delegation sources, connectors enabled, time to first chat, join cohorts). `GET /api/admin/usage/export.csv?days=30&rows=daily|executions` writes the same period as CSV for a spreadsheet or Splunk. `EXECUTION_RETENTION_DAYS` (365) prunes terminal executions after rolling their days up; the sums stay, the per-run detail goes.
+Platform-wide figures come from `usage_daily_rollups`: one row per day, member, assistant, kind and model, recomputed from `agent_executions` by a background worker (`USAGE_ROLLUP_WORKER_*`, hourly for the last three days) and on demand for today and yesterday when the Usage data is read. `GET /api/admin/usage/overview?days=30` returns the totals, the daily series, the breakdowns by model and by kind, the top members and assistants, plus quality (failure rate, durations, rework, budget pauses, cache hit ratio) and adoption (skills, delegation sources, connectors enabled, time to first chat, join cohorts). `GET /api/admin/usage/export.csv?days=30&rows=daily|executions` writes the same period as CSV for a spreadsheet or Splunk. `EXECUTION_RETENTION_DAYS` (365) prunes terminal executions after rolling their days up; the sums stay, the per-run detail goes.
 
 ![Portal User Management panel](screenshots/14-user-management.png)
 
@@ -467,22 +467,18 @@ Entries in `PORTAL_USER_ALLOWLIST` are reseeded/reactivated on startup. If you p
 
 The current session cookie is signed, HTTP-only, SameSite Lax, and long-lived. When `BASE_URI` is an `https://` address and `SESSION_COOKIE_NAME` is left at its default, it is named `__Host-portal_session` and carries `Secure`, so another subdomain can neither read nor replace it; otherwise it keeps the plain name and the Portal warns at startup. Logging out clears the browser cookie; allowlist removal and changing `SECRET_KEY` are separate access controls. State-changing requests that carry the cookie are accepted only from the Portal's own pages (`ORIGIN_GUARD_ENABLED`). Protect public access with the intended HTTPS and trusted-network deployment. The [Kubernetes guide](../k8s/README.md#8-trust-between-portal-assistants-and-other-sites) lists these checks and the upgrade order for the assistant trust token.
 
-## 10. Configure engines, connectors, repositories, and resources
+## 10. Configure the runtime image, connectors, repositories, and resources
 
-### Engine availability and images
+### Runtime image
 
 | Setting | Current default | Purpose |
 | --- | --- | --- |
-| `ENABLED_RUNTIME_TYPES` | `native` | Comma-separated `native`, `opencode`, or both; controls new-assistant and engine-switch choices |
-| `DEFAULT_RUNTIME_TYPE` | `native` | Default engine; the exposed default is kept within the enabled set |
-| `DEFAULT_AGENT_IMAGE_REPO` | `ghcr.io/dvnuo/engineering-flow-platform` | Native runtime image repository |
-| `DEFAULT_AGENT_IMAGE_TAG` | `latest` | Native runtime image tag |
-| `DEFAULT_OPENCODE_RUNTIME_IMAGE_REPO` | `ghcr.io/dvnuo/efp-opencode-runtime` | OpenCode adapter image repository |
-| `DEFAULT_OPENCODE_RUNTIME_IMAGE_TAG` | `1.14.39` | OpenCode adapter image tag |
+| `DEFAULT_AGENT_IMAGE_REPO` | `ghcr.io/dvnuo/engineering-flow-platform` | Runtime image repository |
+| `DEFAULT_AGENT_IMAGE_TAG` | `latest` | Runtime image tag |
 
-Use `GET /api/agents/defaults` after sign-in to inspect the offered defaults and engine matrix. Existing assistants retain their stored engine; disabling a marker for new assistants does not convert them. Creating or switching to a disabled engine is rejected with HTTP 422.
+New assistants get this image; there is no runtime to choose per assistant. Use `GET /api/agents/defaults` after sign-in to inspect the offered defaults: the image (`image_repo`, `image_tag`), the workspace mount path (`mount_path`, `/workspace`), and the repository, branch, and resource defaults.
 
-The Portal engine setting chooses a runtime implementation, not a model provider. This version's managed providers are **GitHub Copilot** and **AI Platform**. Unknown or legacy provider values are normalized by the provider policy; the authoritative catalog is [llm_catalog.py](../app/contracts/llm_catalog.py).
+The runtime image does not choose a model provider; each member chooses theirs in the Model provider connector. This version's managed providers are **GitHub Copilot** and **AI Platform**. Unknown or legacy provider values are normalized by the provider policy; the authoritative catalog is [llm_catalog.py](../app/contracts/llm_catalog.py).
 
 ### Connectors and default connectors
 
@@ -521,14 +517,14 @@ Members provide their AI Platform username, password, and `usercase`. Operators 
 | --- | --- |
 | `AI_PLATFORM_CHAT_HOST` | Chat service host |
 | `AI_PLATFORM_CHAT_URI` | Chat-completions path; default `/v1/api/v1/chat/completions` |
-| `AI_PLATFORM_RESPONSES_URI` | Optional native Responses path; `{usercase}` is substituted from credentials. Empty keeps native chat-completions; OpenCode uses chat-completions. |
+| `AI_PLATFORM_RESPONSES_URI` | Optional Responses API path; `{usercase}` is substituted from credentials. Empty keeps the runtime on chat-completions. |
 | `AI_PLATFORM_IB2B_HOST` / `AI_PLATFORM_IB2B_URI` | Token-service host and exchange path |
 | `AI_PLATFORM_TRUST_TOKEN_HEADER` | Header carrying the exchanged trust token; set it to the gateway's required value |
 | `AI_PLATFORM_TRACKING_PREFIX` | Correlation/session prefix; default `EFP` |
 
 Without the deployment endpoints, selecting AI Platform and entering credentials is not a complete setup. Check the gateway contract and networking with its administrator.
 
-The **Image analysis** connector reads images for the assistants (the `inspect-image` CLI in the native runtime image) through the same endpoints: `AI_PLATFORM_CHAT_HOST` with `AI_PLATFORM_CHAT_URI` (chat-completions only, never the Responses path), the token service, the trust-token header and the tracking prefix. Its account is its own (`image_analysis.ai_platform.auth`), separate from the Model provider's, and it works whichever provider a member chats with. Most deployments set one shared AI Platform account for it in **Default connectors**, which every member's connector follows until they choose Customize. Its **Test image analysis** button exchanges the account at the token service and sends one tiny image, along the proxy the Proxy connector assigns to Image analysis.
+The **Image analysis** connector reads images for the assistants (the `inspect-image` CLI in the runtime image) through the same endpoints: `AI_PLATFORM_CHAT_HOST` with `AI_PLATFORM_CHAT_URI` (chat-completions only, never the Responses path), the token service, the trust-token header and the tracking prefix. Its account is its own (`image_analysis.ai_platform.auth`), separate from the Model provider's, and it works whichever provider a member chats with. Most deployments set one shared AI Platform account for it in **Default connectors**, which every member's connector follows until they choose Customize. Its **Test image analysis** button exchanges the account at the token service and sends one tiny image, along the proxy the Proxy connector assigns to Image analysis.
 
 Apps use the same connector where Apps are enabled. An app's owner turns **Image analysis** on for the app (the app's **Settings**); the app then asks questions about images through the SDK API (`POST /api/app-sdk/v1/images/inspect`) and the Portal itself, not an assistant pod, exchanges the owner's connector account and calls chat-completions with the connector's model, along the proxy assigned to Image analysis. Each call is recorded as a model call of the app and counts against its daily limit (`APPS_DEFAULT_DAILY_CREDITS`, `APPS_DEFAULT_DAILY_TOKENS`). Such a request carries up to four images of 5 MiB, about 28 MB of JSON: the Portal pod holds it in memory while AI Platform answers, refuses a body over 40 MiB unread, and any ingress or proxy in front of `/api/app-sdk/` has to let 28 MB through (the shipped ingress allows `30m`).
 
@@ -662,17 +658,15 @@ computer and test runs in Jenkins. These pieces must be current:
   *Ready for Test*) and the `design-mobile-scenarios` skill starts the flow.
 
 Migration `20260928_0037` seeds the **QA Assistant** type next to Business,
-Dev, and Ops: native engine, icon `flask-conical`, agents and skills branch
-`qa`. Create both `qa` branches before deploying it; an assistant created from
+Dev, and Ops: icon `flask-conical`, agents and skills branch `qa`. Create
+both `qa` branches before deploying it; an assistant created from
 a type whose branch is missing fails to start with "connection settings aren't
 ready". The migration leaves alone a type an administrator already named *QA
 Assistant*, and an administrator can repoint or retire the type in
 Administration like any other. Recording uses the member's own BrowserStack
 connector and works only on assistants the member owns.
 
-### OpenCode-specific controls and capability alignment
-
-OpenCode's deployment defaults include `DEFAULT_OPENCODE_PERMISSION_MODE=workspace_full_access` and `DEFAULT_OPENCODE_ALLOW_BASH_ALL=true`. Review these runtime permissions for your deployment. `OPENCODE_WORKSPACE_REPOS_DIR` defaults to `/workspace/repos`; checkout, task completion, and chat-submit budgets are controlled by `OPENCODE_GIT_CHECKOUT_TIMEOUT_SECONDS` (120), `OPENCODE_TASK_COMPLETION_TIMEOUT_SECONDS` (3600), and `OPENCODE_CHAT_SUBMIT_TIMEOUT_SECONDS` (900).
+### Capability alignment
 
 `RUNTIME_CAPABILITY_CATALOG_SNAPSHOT_JSON` optionally supplies a compatibility snapshot. Missing or invalid input falls back to local seed mappings; that fallback does not prove a real runtime has every capability. See the [productization notes](PHASE5_PRODUCTIZATION.md) for the snapshot structure and use the runtime-capability API to inspect or refresh deployed information.
 
@@ -726,7 +720,7 @@ Logs include redaction, but review exported diagnostic files before sharing them
 
 ### Errors panel
 
-**Administration > Errors** is the first place to look when a member reports a failure. The Portal records, in `error_events`: runs that ended `failed` or `stale` (with the runtime's error code and message), assistants whose runtime failed to create, update, start, stop, restart, delete or report its status, connector **Test** probes that failed (which member, which connector), responses of 500 or more and unhandled exceptions (method, path, traceback), and every WARNING or ERROR from the Portal's own loggers (`app.*`, with the traceback when there is one). Each row carries the member, assistant, runtime, model, session, execution, task, request path and trace id that were known, so a row can be matched to the stdout log line (`trace=`) and to the assistant's pod. Messages pass through the same redaction as the logs; repeats of a Portal, log, assistant or connector event within five minutes for the same member, assistant and path count up instead of adding rows.
+**Administration > Errors** is the first place to look when a member reports a failure. The Portal records, in `error_events`: runs that ended `failed` or `stale` (with the runtime's error code and message), assistants whose runtime failed to create, update, start, stop, restart, delete or report its status, connector **Test** probes that failed (which member, which connector), responses of 500 or more and unhandled exceptions (method, path, traceback), and every WARNING or ERROR from the Portal's own loggers (`app.*`, with the traceback when there is one). Each row carries the member, assistant, model, session, execution, task, request path and trace id that were known, so a row can be matched to the stdout log line (`trace=`) and to the assistant's pod. Messages pass through the same redaction as the logs; repeats of a Portal, log, assistant or connector event within five minutes for the same member, assistant and path count up instead of adding rows.
 
 The panel groups the period's rows by problem (source, code and message with ids and numbers blanked) and lists the most recent ones; open a row for the detail and **Copy details** for a ticket. `GET /api/admin/errors?days=7&source=execution&q=timeout` returns the same data, `GET /api/admin/errors/{id}` one event, and `GET /api/admin/errors/export.csv?days=7` the period as CSV. `ERROR_LOG_RETENTION_DAYS` (90) and `ERROR_LOG_MAX_ROWS` (50000) bound the table, `ERROR_LOG_CAPTURE_LEVEL` (`WARNING`) sets the lowest log level recorded, and `ERROR_LOG_ENABLED=false` turns the collection off.
 
@@ -778,6 +772,8 @@ For Docker or Kubernetes, arrange a consistent backup of the mounted database an
 7. Verify the database revision, Portal health, login, member access, one real assistant, chat/session continuity, files, and a controlled task. Re-enable scheduled work after these checks.
 
 Startup also seeds access entries, creates a connector-settings row for any member without one (binding their unbound assistants to it), normalizes persisted connector-settings data, and classifies rows from before connector modes existed (migration `20261007_0039`): a connector whose stored values equal the current Default connectors follows them from then on, one whose values differ stays the member's own; nothing an assistant sees changes. When upgrading across migration `20260925_0036`, read [Upgrading from multiple profiles](#upgrading-from-multiple-profiles) first. The recovery point must precede the first startup of the upgraded application, not merely precede the manual migration command.
+
+Migration `20261130_0051` drops the columns that recorded a runtime choice (`agents.runtime_type` with its index, and `assistant_types.runtime_type`). An assistant recorded there on the retired second runtime is given the deployment's default image (`DEFAULT_AGENT_IMAGE_REPO` / `DEFAULT_AGENT_IMAGE_TAG`, as set when the migration runs); its pod keeps the old image until the assistant is next started or restarted, and its earlier sessions are not carried over. `agent_executions`, `error_events` and `usage_daily_rollups` keep an unused `runtime_type` column.
 
 ### Recovery and rollback
 
@@ -886,7 +882,7 @@ When changing database models, create and review the corresponding Alembic migra
 | Assistant says Running but chat fails locally | Check whether Kubernetes is disabled or failed to initialize. The no-op mode does not create a runtime. |
 | No assistant pod appears despite `K8S_ENABLED=true` | Confirm in-cluster credentials or kubeconfig loading and RoleBinding. Kubernetes initialization can fall back to disabled mode. |
 | Pod is Pending | Inspect events for unbound PVCs, insufficient resource requests, scheduling rules, and volume attachment/access-mode constraints. |
-| `ImagePullBackOff` | Check the selected engine image/tag, registry connectivity, and registry authorization on cluster nodes. |
+| `ImagePullBackOff` | Check the runtime image/tag, registry connectivity, and registry authorization on cluster nodes. |
 | Init container fails to clone | Inspect that init container's logs; check repository URL, branch, subdirectory, outbound access, and the token in the correct namespace. |
 | Private repository branch list is empty/fails | Check Portal's `GIT_REPO_AUTH_PAT`, Git availability in the Portal image, network access, repository permissions, and branch lookup timeout. |
 | `CreateContainerConfigError` | Check whether the referenced `efp-profile-*` Secret exists and contains `config.json` and `revision`. A profile Secret is intentionally mandatory for startup. |

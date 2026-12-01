@@ -351,7 +351,7 @@ def _question_answer_pairs(message: Mapping[str, Any]) -> list[dict[str, str]]:
 
 
 def project_shared_transcript(payload: Mapping[str, Any], *, assistant_name: str = "") -> list[dict[str, Any]]:
-    """The viewer-safe transcript from a runtime session payload (native or OpenCode)."""
+    """The viewer-safe transcript from a runtime session payload."""
 
     canonical = payload.get("canonical_messages")
     if not isinstance(canonical, list):
@@ -442,7 +442,7 @@ _RUNNING_STATES = {"running", "accepted", "queued", "in_progress"}
 
 
 def session_run_in_progress(metadata: Any) -> bool:
-    """Whether the runtime says a turn is still being answered (native and OpenCode spell it differently)."""
+    """Whether the runtime says a turn is still being answered (it reports that under several keys)."""
 
     if not isinstance(metadata, Mapping):
         return False

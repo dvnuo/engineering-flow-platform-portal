@@ -35,7 +35,8 @@ def test_skill_repo_ui_fields_and_payload_regression():
     css = Path("app/static/css/app.css").read_text(encoding="utf-8")
     assert 'name="repo_url"' not in html
     assert 'name="branch"' not in html
-    assert 'data-create-step-panel="runtime"' in html
+    assert 'data-create-step-panel="name"' in html
+    assert 'data-create-step-panel="runtime"' not in html
     # Connector settings are per member, so the wizard has no profile step.
     assert 'data-create-step-panel="profile"' not in html
     assert 'id="create-runtime-profile-select"' not in html
@@ -66,9 +67,10 @@ def test_skill_repo_ui_fields_and_payload_regression():
     assert 'id="create-skill-branch-select"' in html
     assert "create-agent-settings-branch-list" not in html
     assert "create-skill-branch-list" not in html
-    # Labelled "Engine" for members; the form field name stays runtime_type.
-    assert "Engine" in html
-    assert 'name="runtime_type"' in html
+    # There is one runtime: the wizards offer no engine to choose or to read.
+    assert 't("Engine")' not in html
+    assert 'name="runtime_type"' not in html
+    assert "runtime-type" not in html
     assert "Tools Repository" not in html
     assert "Tools Branch" not in html
 
@@ -90,24 +92,23 @@ def test_skill_repo_ui_fields_and_payload_regression():
     assert "populateBranchSelect" in js
     assert "populateBranchDatalist" not in js
     assert "create-runtime-profile-open" not in js
-    assert "runtime_types" in js
-    assert "runtime_type: runtimeType" in js
-    assert "form.dataset.runtimeType" in js
-    assert "updates.runtime_type" not in js
-    assert "edit-runtime-type-select" not in html
-    assert "edit-runtime-type-display" in html
-    assert 'data-edit-step-panel="runtime"' in html
+    assert "runtime_type" not in js
+    assert "runtimeType" not in js
+    assert "RuntimeType" not in js
+    assert "runtime-type" not in css
+    assert 'data-edit-step-panel="name"' in html
+    assert 'data-edit-step-panel="runtime"' not in html
     assert 'data-edit-step-panel="profile"' not in html
     assert 'id="edit-runtime-profile-select"' not in html
-    assert 'const CREATE_AGENT_STEPS = ["runtime", "instructions", "skills", "review"];' in js
-    assert 'const EDIT_AGENT_STEPS = ["runtime", "instructions", "skills", "review"];' in js
+    assert 'const CREATE_AGENT_STEPS = ["name", "instructions", "skills", "review"];' in js
+    assert 'const EDIT_AGENT_STEPS = ["name", "instructions", "skills", "review"];' in js
     assert 'data-edit-step-panel="instructions"' in html
     assert 'data-edit-step-panel="skills"' in html
     assert 'data-edit-step-panel="review"' in html
     assert 'id="edit-agent-settings-branch-select"' in html
     assert 'id="edit-skill-branch-select"' in html
-    assert "const runtimeTypeBadge" in js
-    assert "${runtimeTypeBadge}${runtimeBadge}" in js
+    # A row's badges: running, unread, shared. No engine badge.
+    assert "const rowBadges = `${runtimeBadge}${unreadBadge}${sharedBadge}`;" in js
     assert "toolRepoSection" not in js
     assert 'image: defaults.image_repo + ":"' not in js
     assert "/api/skill-git-info" in js

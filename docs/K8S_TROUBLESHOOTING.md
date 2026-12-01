@@ -61,7 +61,7 @@ If an init container is failing, use its name from `kubectl describe pod`. For e
 kubectl logs <agent-pod-name> -n efp-agents -c skills-git-clone --tail=100
 ```
 
-Both supported runtimes expose `/ready` on port `8000`. A pod becomes ready only after the runtime's startup configuration succeeds. A running container with readiness `0/1` still needs investigation.
+The runtime exposes `/ready` on port `8000`. A pod becomes ready only after the runtime's startup configuration succeeds. A running container with readiness `0/1` still needs investigation.
 
 ## 3. Check the runtime Service and endpoints
 
@@ -168,7 +168,7 @@ Look for `Resolved runtime base URL`. The message identifies the assistant, Serv
 | Assistant exists, but no pod exists | Kubernetes disabled or client initialization failed | Check `K8S_ENABLED`, `K8S_INCLUSTER`, kubeconfig, and ServiceAccount access. |
 | Outside-cluster Portal uses `.svc.cluster.local` | Runtime is `ClusterIP`, or Service lookup failed | Fix API access and configure a reachable NodePort Service. |
 | Proxy connects to the wrong IP | Host/container address was auto-detected | Export `K8S_NODE_IP` as a reachable Kubernetes node IP, then restart Portal. |
-| `ImagePullBackOff` | Runtime image/tag unavailable or registry access denied | Inspect pod events and verify the selected runtime image and registry credentials. |
+| `ImagePullBackOff` | Runtime image/tag unavailable or registry access denied | Inspect pod events and verify the runtime image and registry credentials. |
 | `Init:Error` or `Init:CrashLoopBackOff` | Repository, branch, token, or asset structure is invalid | Inspect the failed init-container logs; check the skills and agent-settings repositories. |
 | PVC is `Pending` | Missing provisioner, unmatched volume, or access-mode mismatch | Inspect the PVC and storage setup; see the [storage notes](../k8s/README.md#2-prepare-persistent-storage). |
 | Chat fails during long quiet periods | Ingress or load-balancer stream timeout | Review timeouts along the entire path; the sample Ingress sets read/send timeouts to 3,600 seconds. |
@@ -187,4 +187,4 @@ DEFAULT_AGENT_IMAGE_REPO=ghcr.io/dvnuo/engineering-flow-platform
 DEFAULT_AGENT_IMAGE_TAG=latest
 ```
 
-Set `K8S_NODE_IP` separately in the process environment as described above. Set `PORTAL_INTERNAL_BASE_URL` to a Portal address reachable **from the runtime pods**; `localhost` would point back to each runtime pod. Use the [configuration reference](../README.md) for authentication, storage, runtime selection, and other deployment settings.
+Set `K8S_NODE_IP` separately in the process environment as described above. Set `PORTAL_INTERNAL_BASE_URL` to a Portal address reachable **from the runtime pods**; `localhost` would point back to each runtime pod. Use the [configuration reference](../README.md) for authentication, storage, the runtime image, and other deployment settings.

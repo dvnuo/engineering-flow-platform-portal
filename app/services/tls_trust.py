@@ -5,7 +5,7 @@ container's system trust store (``/etc/ssl/certs``) is never consulted, and
 the ``SSL_CERT_FILE`` / ``SSL_CERT_DIR`` variables count only while the client
 still reads its environment (``trust_env``), which the connector probes switch
 off whenever a Proxy connector decides the path. The runtimes work the other
-way round: the Go tools and the native runtime's ``urllib`` trust the system
+way round: the Go tools and the runtime's ``urllib`` trust the system
 store, and a corporate CA mounted or baked into the pod image is trusted by
 everything in it. So a Jira behind a private CA, or an egress proxy that
 re-signs TLS, answered the assistant and failed the Portal's Test button with

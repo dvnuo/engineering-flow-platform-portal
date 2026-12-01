@@ -267,7 +267,7 @@ def test_chat_stream_ttfb_measures_time_to_first_chunk_not_stream_open(streaming
 
     line = _records(caplog, "Runtime stream end")[0]
     # The upstream context manager opens instantly; only the first chunk is slow,
-    # which is exactly the native runtime's pre-LLM work we want to attribute.
+    # which is exactly the runtime's pre-LLM work we want to attribute.
     assert float(_field(line, "ttfb_ms")) >= 100
     assert float(_field(line, "open_ms")) < 100
 

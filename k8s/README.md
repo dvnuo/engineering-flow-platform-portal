@@ -97,7 +97,7 @@ Review these values in your selected manifest before applying it:
 - `SECRET_KEY` comes from `efp-portal-secret` as described in the previous section; the Portal does not start without it.
 - Keep `K8S_ENABLED=true`, `K8S_INCLUSTER=true`, and `AGENTS_NAMESPACE=efp-agents` for these manifests.
 - Keep `PORTAL_INTERNAL_BASE_URL=http://efp-portal-service.default.svc.cluster.local` when using the supplied names. Runtime pods must be able to reach this URL.
-- Choose allowed engines with `ENABLED_RUNTIME_TYPES` (default `native`). Use `native,opencode` to offer both supported engines. Configure the corresponding image repository/tag settings described below.
+- Set the runtime image for assistants with the image repository/tag settings described below.
 
 The default runtime Service type is `ClusterIP`, which is appropriate because this Portal runs inside the cluster. Selecting the NodePort **Portal** manifest does not require NodePort **assistant** Services.
 
@@ -149,19 +149,16 @@ Visit `http://<reachable-node-ip>:<node-port>` for an internal development check
 
 ## 6. Understand assistant provisioning
 
-Portal supports `native` and `opencode` runtime markers. `ENABLED_RUNTIME_TYPES` controls which are offered for new assistants and runtime switching. Existing assistants keep their stored runtime choice.
+Portal runs every assistant on the EFP runtime; new assistants get the image configured below, and there is no runtime to choose per assistant.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
-| `DEFAULT_RUNTIME_TYPE` | `native` | Default engine for new assistants, subject to enabled engines. |
-| `DEFAULT_AGENT_IMAGE_REPO` | `ghcr.io/dvnuo/engineering-flow-platform` | Native runtime image repository. |
-| `DEFAULT_AGENT_IMAGE_TAG` | `latest` | Native runtime image tag. |
-| `DEFAULT_OPENCODE_RUNTIME_IMAGE_REPO` | `ghcr.io/dvnuo/efp-opencode-runtime` | OpenCode runtime image repository. |
-| `DEFAULT_OPENCODE_RUNTIME_IMAGE_TAG` | `1.14.39` | OpenCode runtime image tag. |
+| `DEFAULT_AGENT_IMAGE_REPO` | `ghcr.io/dvnuo/engineering-flow-platform` | Runtime image repository. |
+| `DEFAULT_AGENT_IMAGE_TAG` | `latest` | Runtime image tag. |
 | `DEFAULT_SKILL_REPO_URL` | `https://github.com/dvnuo/engineering-flow-platform-skills` | Skills assets, cloned into `/app/skills`. |
 | `DEFAULT_AGENT_SETTINGS_REPO_URL` | `https://github.com/dvnuo/engineering-flow-platform-agents` | Workspace instructions and assistant settings assets. |
 
-New assistants use `/workspace` for either runtime unless the creation request explicitly supplies `mount_path`. Although `DEFAULT_AGENT_MOUNT_PATH` exists in configuration, the current create API uses its `/workspace` constant rather than that setting. Portal mounts workspace data at the effective workspace path and uses it as the runtime container's working directory. Native and OpenCode have their own state/configuration wiring. Portal does not apply a runtime source overlay to assistant pods: it does not clone runtime source into `/app/src` or `/app/.git`. The Portal source clone described earlier belongs to the Portal application itself.
+New assistants use `/workspace` unless the creation request explicitly supplies `mount_path`. Although `DEFAULT_AGENT_MOUNT_PATH` exists in configuration, the current create API uses its `/workspace` constant rather than that setting. Portal mounts workspace data at the effective workspace path and uses it as the runtime container's working directory. It always sets `EFP_RUNTIME_SESSION_ROOT` to `<workspace>/.efp/runtime`, so runtime sessions stay on the workspace volume across pod restarts. Portal does not apply a runtime source overlay to assistant pods: it does not clone runtime source into `/app/src` or `/app/.git`. The Portal source clone described earlier belongs to the Portal application itself.
 
 Runtime pods use the shared `efp-agents-efs-pvc`, with separate assistant subdirectories. Built-in tools, skill execution, loop control, context shaping, compaction, sessions, and permissions belong to the runtime. See the [Portal/runtime contract](../docs/PORTAL_RUNTIME_CONTRACT.md) for the detailed interface and profile configuration.
 

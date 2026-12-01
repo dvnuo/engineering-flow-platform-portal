@@ -87,7 +87,7 @@ def _timeline_bundle(js: str) -> str:
     return "\n".join(_extract_js_function(js, name) for name in helper_names)
 
 
-def test_agent_timeline_reducer_handles_opencode_session_next_events():
+def test_agent_timeline_reducer_handles_session_next_events():
     js = _src()
     script = f"""
 const COMPLETION_RUNTIME_STATES = new Set(["complete", "completed", "done", "finished"]);
@@ -97,7 +97,7 @@ const chatState = {{
   sessionId: "sess-1",
   currentRequest: {{ requestId: "req-1", clientRequestId: "req-1", sessionIdAtSend: "sess-1" }},
 }};
-const opencodeTool = normalizeRuntimeEvent({{
+const calledTool = normalizeRuntimeEvent({{
   id: "evt-tool-called",
   type: "session.next.tool.called",
   properties: {{ callID: "call-1", tool: "bash", input: {{ command: "ls -la /tmp" }} }},
@@ -111,7 +111,7 @@ const events = [
   normalizeRuntimeEvent({{ id: "evt-text-d1", type: "session.next.text.delta", properties: {{ partID: "text-1", delta: "hello " }}, session_id: "sess-1", request_id: "req-1" }}),
   normalizeRuntimeEvent({{ id: "evt-text-d1", type: "session.next.text.delta", properties: {{ partID: "text-1", delta: "hello " }}, session_id: "sess-1", request_id: "req-1" }}),
   normalizeRuntimeEvent({{ id: "evt-text-d2", type: "session.next.text.delta", properties: {{ partID: "text-1", delta: "world" }}, session_id: "sess-1", request_id: "req-1" }}),
-  opencodeTool,
+  calledTool,
   normalizeRuntimeEvent({{ id: "evt-tool-progress", type: "session.next.tool.progress", properties: {{ callID: "call-1", tool: "bash", progress: "reading directory" }}, session_id: "sess-1", request_id: "req-1" }}),
   normalizeRuntimeEvent({{ id: "evt-tool-success", type: "session.next.tool.success", properties: {{ callID: "call-1", tool: "bash", output: "done" }}, session_id: "sess-1", request_id: "req-1" }}),
   normalizeRuntimeEvent({{ id: "evt-compact", type: "session.next.compaction.started", properties: {{ summary: "compressing context" }}, session_id: "sess-1", request_id: "req-1" }}),
@@ -122,8 +122,8 @@ const results = events.map((event) => reduceAgentTimelineEvent(chatState, event)
 const timeline = chatState.inflightAgentTimeline;
 const toolItem = timeline.items.find((item) => item.kind === "tool");
 console.log(JSON.stringify({{
-  normalizedToolType: opencodeTool.type,
-  normalizedToolCall: opencodeTool.data.callID,
+  normalizedToolType: calledTool.type,
+  normalizedToolCall: calledTool.data.callID,
   trackableTool: isTrackableStreamEvent("session.next.tool.success"),
   trackableQuestion: isTrackableStreamEvent("question.requested"),
   duplicateChanged: results[3].changed,
@@ -251,7 +251,7 @@ console.log(JSON.stringify({{
 
 
 def test_agent_timeline_reducer_draws_no_row_for_usage_updated():
-    # The native runtime sends usage.updated after every LLM call: token
+    # The runtime sends usage.updated after every LLM call: token
     # counts plus the model that answered. The live model badge keeps reading
     # that model from the event, so it stays trackable, but the timeline must
     # not turn each one into a "Usage updated / completed" row.

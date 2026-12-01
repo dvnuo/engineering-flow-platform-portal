@@ -61,7 +61,6 @@ def test_a_legacy_profile_without_a_context_size_is_projected_with_the_default_w
     # window and the long-context price with it.
     projected = build_runtime_profile_context_config(
         {"llm": {"provider": "github_copilot", "model": "gpt-6-luna"}},
-        runtime_type="native",
         default_llm=RuntimeProfileService.default_profile_config()["llm"],
     )
 

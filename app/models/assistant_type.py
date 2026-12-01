@@ -22,7 +22,6 @@ class AssistantType(Base):
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(Text)
     icon: Mapped[str] = mapped_column(String(64), nullable=False, default="bot")
-    runtime_type: Mapped[str] = mapped_column(String(32), nullable=False, default="native")
     # Branch-only by design: the repository URLs stay on Portal configuration so
     # an admin picks from real branches instead of retyping a URL.
     agent_settings_branch: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)

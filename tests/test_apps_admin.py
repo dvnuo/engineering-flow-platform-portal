@@ -195,7 +195,7 @@ def test_a_failed_deployment_is_one_entry_in_the_error_log(harness):
 
     assert release["status"] == "failed"
     (event,) = errors(harness)
-    assert (event.source, event.severity, event.code, event.kind, event.runtime_type) == ("app", "error", "deploy_failed", "deploy", "app")
+    assert (event.source, event.severity, event.code, event.kind) == ("app", "error", "deploy_failed", "deploy")
     assert (event.user_id, event.execution_id, event.count) == (harness.users["owner"].id, release["id"], 1)
     assert event.agent_id is None and event.agent_name is None
     assert event.message.startswith('App "Mind map" (mind-map): deployment failed: The deployment failed at the step dependencies')
@@ -263,7 +263,7 @@ def test_app_errors_show_in_the_administrations_errors_page(harness):
     only = ErrorLogService(harness.db).overview(7, source="app")
     assert only["totals"]["events"] == 2 and only["totals"]["members"] == 1 and only["totals"]["assistants"] == 0
     assert sorted(row["code"] for row in only["recent"]) == ["app_crashed", "deploy_failed"]
-    assert {(row["source"], row["member"], row["agent_name"], row["runtime_type"]) for row in only["recent"]} == {("app", "Olive", "", "app")}
+    assert {(row["source"], row["member"], row["agent_name"]) for row in only["recent"]} == {("app", "Olive", "")}
     assert len(only["groups"]) == 2
 
     export = harness.as_user("admin").get("/api/admin/errors/export.csv?days=7&source=app")
@@ -271,7 +271,8 @@ def test_app_errors_show_in_the_administrations_errors_page(harness):
     rows = list(csv.DictReader(io.StringIO(export.text.lstrip(chr(0xFEFF)))))
     assert sorted(row["code"] for row in rows) == ["app_crashed", "deploy_failed"]
     assert {row["source"] for row in rows} == {"app"} and {row["username"] for row in rows} == {"owner"}
-    assert {row["runtime_type"] for row in rows} == {"app"}
+    # An app's entries are told apart by their source; there is no runtime column.
+    assert all("runtime_type" not in row for row in rows)
 
 
 # --- Administration > Errors: crashes, thinned out ----------------------------------------------------
@@ -287,7 +288,7 @@ def test_a_crashing_app_is_one_entry_in_ten_minutes(harness, monkeypatch):
     host_event(harness, app_id, "crashed", {"exit_code": 1, "log": ["Traceback (most recent call last):", f"KeyError: 'x' token={GITHUB_PAT}"]})
 
     (event,) = errors(harness)
-    assert (event.source, event.code, event.kind, event.runtime_type, event.severity) == ("app", "app_crashed", "crashed", "app", "error")
+    assert (event.source, event.code, event.kind, event.severity) == ("app", "app_crashed", "crashed", "error")
     assert (event.user_id, event.count) == (harness.users["owner"].id, 1)
     assert event.message == 'App "Mind map" (mind-map) crashed (exit code 1).'
     assert f"app_id: {app_id}" in event.detail and "KeyError: 'x'" in event.detail and "reported_at: 2026-11-15T12:00:00Z" in event.detail
