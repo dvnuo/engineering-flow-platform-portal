@@ -73,7 +73,11 @@ proxy, uploading a build) sit behind the gear icon.
 
 1. If the panel says the local bridge is not running, press **Start bridge**.
    It starts the bridge without the EFP browser window; that window belongs
-   to the chat's browser automation and opens when the chat needs it.
+   to the chat's browser automation and opens when the chat needs it. A
+   bridge that runs but does not know this browser yet shows **Connect**
+   instead: press it once. If the panel says mobile recording is switched
+   off, switch it on in the bridge's own settings (**Connectors > Local
+   bridge > Bridge settings**).
 2. Pick a build, the platform, and a device, then **Start and open
    Inspector**. The device list has phones first and tablets after;
    **Newest phone (default)** leaves the choice to the bridge, which takes

@@ -7908,11 +7908,11 @@ html[data-theme="dark"] .portal-auth-method-icon--github { background: #f6f8fa; 
   .portal-auth-spinner { animation-duration: 1.6s; }
 }
 
-/* ===== Connectors (Connectors menu + composer browser toggle) ===== */
-/* The pill reads "Browser" on and off; the tint says which. Off is a plain
-   pill like Attach (no rule of its own), on is tinted and set heavier (not
-   colour alone), and the states in which a click does something else (set
-   up, start) are dashed. */
+/* ===== Connectors (Connectors menu + composer Local bridge pill) ===== */
+/* The pill reads "Local bridge" on and off; the tint says which. Off is a
+   plain pill like Attach (no rule of its own), on is tinted and set heavier
+   (not colour alone), and the states in which a click does something else
+   (set up, start, connect, update) are dashed. */
 .composer-connector-toggle[data-state="on"] {
   border-color: color-mix(in srgb, var(--portal-cta-bg), transparent 30%);
   background: color-mix(in srgb, var(--portal-cta-bg) 16%, var(--portal-surface-muted) 84%);
@@ -7930,7 +7930,9 @@ html[data-theme="dark"] .portal-auth-method-icon--github { background: #f6f8fa; 
 }
 
 .composer-connector-toggle[data-state="offline"],
-.composer-connector-toggle[data-state="setup"] {
+.composer-connector-toggle[data-state="setup"],
+.composer-connector-toggle[data-state="connect"],
+.composer-connector-toggle[data-state="outdated"] {
   border-style: dashed;
   color: var(--portal-text-muted);
 }
@@ -8032,6 +8034,121 @@ html[data-theme="dark"] .portal-auth-method-icon--github { background: #f6f8fa; 
 
 .composer-browser-window-state [data-tone="warn"] {
   color: var(--portal-warning, #b26a00);
+}
+
+/* The panel behind the Local bridge pill's arrow starts with what is switched
+   on on the member's computer: three lines that are always there, each one
+   line high, so the panel has the same size whatever the bridge answers. */
+.composer-bridge-capabilities {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+
+.composer-bridge-capability {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 18px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.composer-bridge-capability dt {
+  margin: 0;
+  color: var(--portal-text-secondary);
+}
+
+.composer-bridge-capability dd {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--portal-text-muted);
+}
+
+.composer-bridge-capability dd[data-tone="ok"] {
+  color: var(--portal-success, #1a7f4b);
+}
+
+.composer-bridge-links {
+  min-height: 18px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.composer-bridge-links a[aria-disabled="true"],
+.portal-connector-panel a[data-bridge-settings-link][aria-disabled="true"] {
+  color: var(--portal-text-muted);
+  text-decoration: none;
+  cursor: default;
+  opacity: 0.7;
+}
+
+.composer-bridge-subtitle {
+  margin-top: 4px;
+}
+
+/* The command to run by hand where the efp-bridge link is blocked: one line
+   that scrolls sideways, with its Copy button beside it. */
+.portal-connector-command {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.portal-connector-command code {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 20px;
+  padding: 4px 8px;
+}
+
+/* A confirmation the local bridge waits for (connectors/local_bridge.js): the
+   interactive card's frame, with the bridge's own words as plain text. The
+   message line has its height from the start, so an answer that fails to
+   reach the bridge does not move the buttons. */
+.portal-bridge-approval .portal-question-text {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.portal-bridge-approval-detail {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+
+.portal-bridge-approval-reasons {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--portal-text-secondary);
+}
+
+.portal-bridge-approval-rule {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--portal-text-secondary);
+}
+
+.portal-bridge-approval-rule code {
+  overflow-wrap: anywhere;
+}
+
+.portal-bridge-approval-msg {
+  min-height: 1.3em;
+  line-height: 1.3;
 }
 
 .composer-pill-btn--small {

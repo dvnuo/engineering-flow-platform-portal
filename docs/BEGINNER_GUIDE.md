@@ -442,32 +442,40 @@ GitHub review requests are deduplicated. When a newer pull-request head supersed
 
 ## 14. Connect the local bridge
 
-The local bridge is one program on your computer, `efp-bridge`, with two uses: the assistant operates a separate EFP Chrome window there (browser automation), and the Mobile testing panel records mobile tests on BrowserStack devices from there (see the in-app help topic *Mobile scenario testing*). This section sets up browser automation; mobile recording needs nothing more than your BrowserStack connector.
+The local bridge is one program on your computer, `efp-bridge`. It can do four things there, and you decide which, on its own settings page on your computer:
 
-The browser automation lets the assistant operate a separate EFP Chrome window on your computer. That window has its own browser profile and logins. Open Portal in a supported Chromium browser such as Chrome or Edge, and use an assistant you own (or can manage as an administrator). A shared assistant owned by someone else cannot complete the connector response path.
+- **Browser** (on after an install): the assistant operates a separate EFP Chrome window with its own profile and logins.
+- **Files** (off until you switch it on): the assistant reads and writes files in the folders you authorise, and copies files between those folders and its workspace.
+- **Terminal** (off until you switch it on): the assistant runs command lines in your own shell, as you. A shell can start any program and read any file you can, so the folders above do not limit it.
+- **Mobile recording** (on after an install): the Mobile testing panel records mobile tests on BrowserStack devices from your computer (see the in-app help topic *Mobile scenario testing*); it needs nothing more than your BrowserStack connector.
+
+The Portal and your assistants can see what is switched on; they cannot change it. Open Portal in a supported Chromium browser such as Chrome or Edge, and use an assistant you own (or can manage as an administrator). A shared assistant owned by someone else cannot complete the connector response path.
 
 ![Local browser connector with download, installation, test, and enable steps](screenshots/13-browser-connector.png)
 
-*Figure 13. The setup panel checks the bridge on your computer. The screenshot has no bridge running, and it predates the panel's rename from Local browser to Local bridge.*
+*Figure 13. The setup panel checks the bridge on your computer. The screenshot has no bridge running, and it predates the panel's rename from Local browser to Local bridge and its settings step.*
 
 1. Open **Connectors → Local bridge** (under **Local devices & tools**). If Local bridge is not listed, ask whether the deployment enabled local connectors.
-2. **Download:** choose your operating system and processor architecture, download the bridge package from your Portal, and unzip it into a folder you can keep, such as a folder under your user directory. Use **Other systems** if the suggested package is wrong.
-3. **Install and start:** on Windows, double-click `install-bridge.cmd`; on macOS/Linux, run `./install-bridge.sh` from the unzipped folder. The installer asks nothing: **Start bridge** passes the Portal address to the bridge. Follow the package README for any platform-specific steps. Click **Start bridge** and accept the browser's prompt to open the installed launcher.
-4. In the separate EFP browser window, sign in to the sites the assistant needs. Your everyday Chrome profile's logins are not automatically copied.
-5. Return to Portal and click **Test connection** under **Browser automation**. The test checks bridge information and lists open tabs; it does not change a website.
-6. Enable browser automation, choose whether it should start **On by default in new chats**, and click **Save**. Leave the port at `8765` unless you have deliberately configured another port.
-7. Open an assistant chat and turn on its **Browser** composer toggle.
-8. Keep that Portal tab open while the assistant uses the browser. Begin with a read-only request, such as listing the open tabs or summarizing the visible test page.
+2. **Download:** choose your operating system and processor architecture, download the bridge package from your Portal, and unzip it into a folder you can keep, such as a folder under your user directory. Use **Other systems** if the suggested package is wrong. A bridge you installed before the Portal was updated must be replaced: stop it and install the current package.
+3. **Install, start and connect:** on Windows, double-click `install-bridge.cmd`; on macOS/Linux, run `./install-bridge.sh` from the unzipped folder. The installer asks nothing. Click **Start bridge** and accept the browser's prompt to open the installed launcher: the link passes the Portal address to the bridge and connects the bridge to this browser (it hands over a key this browser keeps; the bridge answers nobody without it). A bridge that already runs but does not know this browser shows **Connect** instead of Start bridge; click it once. Where your computer blocks the link, open **The link is blocked on this computer** on the panel and run the command shown there in a terminal.
+4. **Choose what the bridge may do:** click **Bridge settings**. The page that opens is served by the bridge on your own computer. Leave the browser on, and switch on files (add each folder, for reading or for writing) or the terminal only if you want your assistants to have them.
+5. In the separate EFP browser window, sign in to the sites the assistant needs. Your everyday Chrome profile's logins are not automatically copied.
+6. Return to Portal and click **Test connection** under **In your chats**. The test checks bridge information and, where the browser is switched on, lists open tabs; it does not change a website.
+7. Switch **Enabled** on, choose whether it should start **On by default in new chats**, and click **Save**. Leave the port at `8765` unless you have deliberately configured another port.
+8. Open an assistant chat and turn on the **Local bridge** pill in its composer. The arrow next to the pill shows what is switched on on your computer, lets you give that assistant its own browser window, and links to the bridge settings.
+9. Keep that Portal tab open while the assistant uses your computer. Begin with a read-only request, such as listing the open tabs or summarizing the visible test page.
+
+When the assistant wants to do something that needs your say, a card in the chat asks first: a command line that no rule of yours allows, a click that submits, deletes, pays or sends, or a file about to be replaced. The card shows exactly what is asked and offers **Allow once**, **Allow in this chat**, for command lines **Always allow** (which adds a rule in your bridge settings), and **Deny**. A card nobody answers is refused after five minutes.
 
 ![Local browser preferences with Enabled, On by default in new chats, Bridge port, and Save controls](screenshots/18-browser-enable.png)
 
 *Save these preferences after installing and testing the bridge. The local demonstration has no bridge running; the switches alone do not establish a connection.*
 
-**Success check:** the bridge/test state reports a usable connection, the EFP window is available, and a supported browser request returns a result. Enabling the preference alone does not start a bridge or prove that the runtime supports the connector.
+**Success check:** the bridge/test state reports a usable connection, the panel's status line shows what is switched on, the EFP window is available, and a supported browser request returns a result. Enabling the preference alone does not start a bridge or prove that the runtime supports the connector.
 
-The Portal tab relays runtime browser requests to the local bridge. Background tasks and timers cannot rely on your computer being reachable after you close that tab. Do not assume the connector is an unattended server-side browser.
+The Portal tab relays the runtime's requests to the local bridge. Background tasks and timers cannot rely on your computer being reachable after you close that tab. Do not assume the connector is an unattended server-side browser or shell.
 
-If you close only the EFP browser window, the bridge may continue running. **Start bridge** or a later browser action can reopen it. If the Portal address changes, restart the bridge for the new origin. For `origin_denied`, a blocked local-network permission, or `devtools_unavailable`, follow the panel's troubleshooting and ask your administrator about managed browser policy. If the package download returns 404, the operator must publish the bridge packages or configure their download URL.
+If you close only the EFP browser window, the bridge may continue running. **Start bridge** or a later browser action can reopen it. If the Portal address changes, restart the bridge for the new origin. If the panel says the bridge is older than this Portal, stop it and install the current package. For `origin_denied`, a blocked local-network permission, or `devtools_unavailable`, follow the panel's troubleshooting and ask your administrator about managed browser policy. If the package download returns 404, the operator must publish the bridge packages or configure their download URL.
 
 ## 15. Administration
 
@@ -574,7 +582,7 @@ Try this sequence on a configured deployment:
 5. Start a new chat, then reopen the earlier session through **Sessions**.
 6. Start a small background task with an installed skill. Open its result and inspect any error or completion state.
 7. Create a disabled Timer delegation, verify its timezone and next-run preview, then enable it only when its task prompt and target are correct.
-8. If browser automation is needed, install/test the local bridge and verify a read-only browser action with the Portal tab open.
+8. If the assistant should use your computer (its browser, files, or terminal), install/test the local bridge, choose what it may do in the bridge settings, and verify a read-only browser action with the Portal tab open.
 
 You are ready for routine use when you can explain which assistant and connectors a request uses, find its conversation or task result, identify an approval/question, and stop or pause the relevant work. For an action that writes to another service, inspect the result in that service as well.
 

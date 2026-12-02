@@ -558,12 +558,13 @@
                     </div>
                   </details>
                   {% if connectors_enabled %}
-                  {# A split pill: its main part switches the browser on or off for this
-                     chat (its text stays "Browser"; the tint says which, and the icon
-                     says which window the assistant drives), and the arrow next to it
-                     opens the panel that names that window (the shared one, or its own)
-                     and lets the member change it. Click only, like Run settings:
-                     nothing opens on hover or focus. #}
+                  {# A split pill: its main part switches the local bridge on or off for
+                     this chat (its text stays "Local bridge"; the tint says which, and the
+                     icon says which browser window the assistant drives), and the arrow
+                     next to it opens the panel that says what is switched on on this
+                     computer, names that window (the shared one, or its own) and links
+                     to the settings on the member's own computer. Click only, like Run
+                     settings: nothing opens on hover or focus. #}
                   <div id="composer-browser-wrap" class="composer-browser-wrap hidden">
                     <div class="composer-pill-split">
                       <button type="button"
@@ -571,10 +572,10 @@
                               class="composer-pill-btn composer-connector-toggle composer-pill-split-main"
                               data-state="hidden"
                               aria-pressed="false"
-                              title="{{ t('Let the assistant use your local browser') }}">
+                              title="{{ t('Let the assistant use your computer through the local bridge') }}">
                         <i data-lucide="globe" data-browser-icon="shared" class="w-4 h-4"></i>
                         <i data-lucide="app-window" data-browser-icon="own" class="w-4 h-4 hidden"></i>
-                        <span id="composer-browser-toggle-text">{{ t("Browser") }}</span>
+                        <span id="composer-browser-toggle-text">{{ t("Local bridge") }}</span>
                       </button>
                       <button type="button"
                               id="composer-browser-menu"
@@ -592,7 +593,18 @@
                          class="composer-inference-popover composer-browser-popover hidden"
                          role="dialog"
                          aria-labelledby="composer-browser-popover-title">
-                      <div id="composer-browser-popover-title" class="composer-inference-title">{{ t("Browser window") }}</div>
+                      <div id="composer-browser-popover-title" class="composer-inference-title">{{ t("On this computer") }}</div>
+                      {# What the member switched on in the settings on their own computer:
+                         one line each, always there, so the panel keeps its size. #}
+                      <dl class="composer-bridge-capabilities">
+                        <div class="composer-bridge-capability"><dt>{{ t("Browser") }}</dt><dd data-bridge-capability-state="browser">&ndash;</dd></div>
+                        <div class="composer-bridge-capability"><dt>{{ t("Files") }}</dt><dd data-bridge-capability-state="files">&ndash;</dd></div>
+                        <div class="composer-bridge-capability"><dt>{{ t("Terminal") }}</dt><dd data-bridge-capability-state="terminal">&ndash;</dd></div>
+                      </dl>
+                      <div class="composer-bridge-links">
+                        <a class="portal-link-inline" data-bridge-settings-link target="_blank" rel="noopener noreferrer" aria-disabled="true">{{ t("Bridge settings") }}</a>
+                      </div>
+                      <div class="composer-inference-title composer-bridge-subtitle">{{ t("Browser window") }}</div>
                       <label class="composer-browser-option">
                         <input type="radio" name="composer-browser-window" value="shared" checked>
                         <span class="composer-browser-option-text">
@@ -966,6 +978,9 @@
 <script src="{{ static_url('js/assistant_personalization.js') }}"></script>
 <script src="{{ static_url('js/assistant_startup.js') }}"></script>
 <script src="{{ static_url('js/composer_skill_chip.js') }}"></script>
+{# The one client of the local bridge, ahead of its two users: the Mobile
+   testing panel and the chat's connector module. #}
+<script src="{{ static_url('js/connectors/bridge_client.js') }}"></script>
 <script src="{{ static_url('js/mobile_testing.js') }}"></script>
 {% if connectors_enabled %}
 <script src="{{ static_url('js/connectors/local_bridge.js') }}"></script>

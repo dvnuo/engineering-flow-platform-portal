@@ -4,28 +4,43 @@
  *
  * Portal never talks to BrowserStack. The member's own computer does, through
  * the local bridge (`efp-bridge`, the Local bridge connector's program):
- * its /mobile/* routes list and upload builds, start a recording device with
- * mobile-auto and hold it, and proxy Appium Inspector's WebDriver traffic for
- * that device, logging what the compiler needs. The page sends the
- * member's BrowserStack credentials with each call; the bridge keeps them in
- * memory. Test runs go through the team's Jenkins pipeline, which the
- * assistant starts.
+ * its mobile.* commands list and upload builds, start a recording device with
+ * mobile-auto and hold it, and its /mobile/wd route proxies Appium
+ * Inspector's WebDriver traffic for that device, logging what the compiler
+ * needs. The page sends the member's BrowserStack credentials with each
+ * call; the bridge keeps them in memory. Every call goes through the page's
+ * one bridge client, window.efpBridge (connectors/bridge_client.js). Test
+ * runs go through the team's Jenkins pipeline, which the assistant starts.
  */
 (function () {
   "use strict";
 
   // ---- the local bridge ---------------------------------------------------
+  //
+  // Every call goes through window.efpBridge (connectors/bridge_client.js),
+  // the page's one client of the bridge: it finds the bridge, pairs this
+  // browser with it, and follows a command as a job. The panel adds what is
+  // its own: the member's BrowserStack account and proxy on every call, and
+  // what to tell the member when mobile recording cannot run.
 
-  const PORTS = [8765, 8766, 8767, 8768, 8769, 8770];
-  const PING_TIMEOUT_MS = 1500;
-  const PROBE_CACHE_MS = 4000;
   const BRIDGE_MESSAGES = {
     not_running: t("The local bridge is not running on this computer. Start it here; if it is not installed yet, install it from Connectors > Local bridge first."),
-    outdated: t("The local bridge on this computer is an older version without mobile recording. Download it again from Connectors > Local bridge and restart it."),
+    outdated: t("The local bridge on this computer is older than this Portal. Download it again from Connectors > Local bridge, install it, and start it again."),
+    not_paired: t("The local bridge on this computer is not connected to this browser yet. Connect it here."),
+    mobile_off: t("Mobile recording is switched off in the local bridge's settings on this computer. Open Bridge settings under Connectors > Local bridge and switch it on."),
     no_mobile_auto: t("The local bridge cannot find mobile-auto next to it. Download the bridge package again from Connectors > Local bridge."),
   };
+  // What a mobile command may take on the bridge: a recording device can be
+  // minutes in coming. How long the page waits is each call's own timeoutMs.
+  const MOBILE_COMMAND_SECONDS = 900;
+  const BUILD_COPY_TIMEOUT_MS = 30 * 60 * 1000;
+  // A build's send to BrowserStack has no budget of its own: the bridge ends
+  // one that stalls, and the member can cancel it.
+  const BUILD_SEND_BUDGET_MS = 6 * 60 * 60 * 1000;
 
-  const bridgeState = { port: 0, info: null, probedAt: 0, probing: null };
+  function bridge() {
+    return window.efpBridge || null;
+  }
 
   function readStorage(key) {
     try {
@@ -110,80 +125,37 @@
     return new Promise((resolve) => window.setTimeout(resolve, ms));
   }
 
-  async function fetchWithTimeout(url, options, timeoutMs) {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      return await fetch(url, { ...options, signal: controller.signal });
-    } finally {
-      window.clearTimeout(timer);
-    }
-  }
-
-  async function ping(port) {
-    try {
-      const response = await fetchWithTimeout(`http://127.0.0.1:${port}/ping`, { method: "GET", mode: "cors", cache: "no-store" }, PING_TIMEOUT_MS);
-      if (!response.ok) return null;
-      const payload = await response.json();
-      return payload && payload.ok === true ? (payload.data || {}) : null;
-    } catch (_error) {
-      return null;
-    }
-  }
-
+  // The bridge as the panel needs it: whether this browser can drive it
+  // (`state`: not_running, outdated, not_paired, ready), and whether mobile
+  // recording is switched on there with mobile-auto next to the bridge.
   function bridgeView() {
-    const info = bridgeState.info;
-    const capabilities = info && Array.isArray(info.capabilities) ? info.capabilities : [];
+    const client = bridge();
+    const view = client ? client.view() : { state: "not_running", alive: false, port: 0, version: "" };
+    const mobile = client ? client.capability("mobile") : null;
     return {
-      alive: Boolean(info),
-      port: bridgeState.port,
-      version: info ? String(info.version || "") : "",
-      mobile: capabilities.indexOf("mobile") >= 0,
-      mobileAuto: Boolean(info && info.mobile && info.mobile.available),
-      // uploadStatus: the bridge answers a build upload as soon as it has the
-      // file and reports the send to BrowserStack through apps.upload.status.
-      uploadStatus: Boolean(info && info.mobile && info.mobile.upload_status),
-      // deviceList: the bridge lists the platform's devices (devices.list)
-      // for the start form's chooser; without it the form keeps a text field.
-      deviceList: Boolean(info && info.mobile && info.mobile.device_list),
+      alive: Boolean(view.alive),
+      state: String(view.state || "not_running"),
+      port: view.port || 0,
+      version: String(view.version || ""),
+      mobile: view.state === "ready" && Boolean(mobile && mobile.enabled === true),
+      mobileAuto: Boolean(mobile && mobile.available),
     };
   }
 
+  // The client's probe serves both panels: one request while the bridge
+  // runs, an answer cached and shared across tabs, and the composer's pill
+  // redrawn by whichever probe sees a change.
   async function probe({ force = false } = {}) {
-    if (!force && bridgeState.probedAt && Date.now() - bridgeState.probedAt < PROBE_CACHE_MS) return bridgeView();
-    if (bridgeState.probing) return bridgeState.probing;
-    bridgeState.probing = (async () => {
-      const wasAlive = Boolean(bridgeState.info);
-      let found = null;
-      const shared = window.portalConnectors && typeof window.portalConnectors.pingBridge === "function" ? window.portalConnectors.pingBridge : null;
-      if (shared) {
-        // The chat page's connectors client probes for both panels: one
-        // request while the bridge runs, an answer cached and shared across
-        // tabs, and the composer toggle redrawn by it.
-        const answer = await shared({ force });
-        found = answer && answer.data ? { port: answer.port, data: answer.data } : null;
-      } else {
-        // All ports at once; the last known one wins when several answer.
-        const ports = bridgeState.port ? [bridgeState.port, ...PORTS.filter((port) => port !== bridgeState.port)] : PORTS;
-        const results = await Promise.all(ports.map(async (port) => ({ port, data: await ping(port) })));
-        found = results.find((entry) => entry.data) || null;
-      }
-      bridgeState.port = found ? found.port : 0;
-      bridgeState.info = found ? found.data : null;
-      bridgeState.probedAt = Date.now();
-      bridgeState.probing = null;
-      // Without the shared probe the chat composer's bridge toggle probes on
-      // its own schedule; a bridge that appeared or went away here is told
-      // to it at once.
-      if (!shared && Boolean(found) !== wasAlive && window.portalConnectors && typeof window.portalConnectors.refreshToggle === "function") window.portalConnectors.refreshToggle();
-      return bridgeView();
-    })();
-    return bridgeState.probing;
+    const client = bridge();
+    if (client) await client.probe({ force });
+    return bridgeView();
   }
 
   function bridgeProblem(state) {
     if (!state || !state.alive) return "not_running";
-    if (!state.mobile) return "outdated";
+    if (state.state === "outdated") return "outdated";
+    if (state.state === "not_paired") return "not_paired";
+    if (!state.mobile) return "mobile_off";
     if (!state.mobileAuto) return "no_mobile_auto";
     return "";
   }
@@ -197,6 +169,19 @@
     return err;
   }
 
+  // An error of the way to the bridge, in the member's language; an error the
+  // bridge itself answered keeps its own words.
+  function transportError(error) {
+    const detail = error && typeof error === "object" ? error : {};
+    const code = String(detail.code || "bridge_error");
+    if (code === "bridge_timeout") return bridgeError({ code, message: t("The local bridge did not answer in time.") });
+    if (code === "bridge_unreachable") return bridgeError({ code, message: t("Could not reach the local bridge on this computer.") });
+    if (code === "bridge_outdated") return bridgeError({ code, message: BRIDGE_MESSAGES.outdated });
+    if (code === "bridge_not_paired" || code === "not_paired") return bridgeError({ code: "bridge_not_paired", message: BRIDGE_MESSAGES.not_paired });
+    if (code === "capability_disabled") return bridgeError({ code, message: BRIDGE_MESSAGES.mobile_off });
+    return bridgeError(detail, detail.data);
+  }
+
   function errorText(error) {
     if (!error) return t("Something went wrong.");
     const message = String(error.message || error);
@@ -204,87 +189,27 @@
     return hint && message.indexOf(hint) < 0 ? `${message} ${hint}` : message;
   }
 
+  // Runs one mobile command on the bridge, with the member's BrowserStack
+  // account and proxy next to its params. timeoutMs is how long the page
+  // waits for it; the bridge gives the command its own time.
   async function call(command, params, { credentials = null, timeoutMs = 60000 } = {}) {
+    const client = bridge();
     let state = bridgeView();
     if (!state.alive) state = await probe({ force: true });
-    if (!state.alive) throw bridgeError({ code: "bridge_unreachable", message: BRIDGE_MESSAGES.not_running });
-    const body = JSON.stringify({ command, params: params || {}, credentials: credentials || {}, proxy: proxyForBridge() });
-    let response;
-    try {
-      response = await fetchWithTimeout(`http://127.0.0.1:${state.port}/mobile/run`, {
-        method: "POST",
-        mode: "cors",
-        cache: "no-store",
-        headers: { "Content-Type": "application/json" },
-        body,
-      }, timeoutMs);
-    } catch (error) {
-      const aborted = error && error.name === "AbortError";
-      if (!aborted) {
-        bridgeState.info = null;
-        bridgeState.probedAt = 0;
-      }
-      throw bridgeError({
-        code: aborted ? "bridge_timeout" : "bridge_unreachable",
-        message: aborted ? t("The local bridge did not answer in time.") : t("Could not reach the local bridge on this computer."),
-      });
-    }
-    let payload = null;
-    try {
-      payload = await response.json();
-    } catch (_error) {
-      payload = null;
-    }
-    if (payload && payload.ok === true) return payload.data || {};
-    throw bridgeError(payload && payload.error ? payload.error : { code: "bridge_error", message: t("The local bridge answered HTTP {status}.", { status: response.status }) }, payload && payload.data);
+    if (!client || !state.alive) throw bridgeError({ code: "bridge_unreachable", message: BRIDGE_MESSAGES.not_running });
+    const outcome = await client.run(`mobile.${command}`, params || {}, {
+      credentials: credentials || {},
+      proxy: proxyForBridge(),
+      timeoutSeconds: MOBILE_COMMAND_SECONDS,
+      waitBudgetMs: timeoutMs,
+      waitSeconds: Math.max(1, Math.min(25, Math.ceil(timeoutMs / 1000))),
+    });
+    if (outcome.ok) return outcome.result || {};
+    throw transportError(outcome.error);
   }
 
   function safeFileName(name) {
     return String(name || "build").replace(/[^A-Za-z0-9._-]+/g, "_");
-  }
-
-  // Copies a build to the bridge, which sends it on to BrowserStack. XHR for
-  // the progress events fetch does not have; onRequest gets the request so
-  // the copy can be given up. A bridge that answers as soon as it has the
-  // file resolves {upload}; an older one holds the request and resolves
-  // {app} once the build is on BrowserStack.
-  function uploadBuild(file, { credentials, customId, onProgress, onRequest }) {
-    return new Promise((resolve, reject) => {
-      const state = bridgeView();
-      if (!state.alive) {
-        reject(bridgeError({ code: "bridge_unreachable", message: BRIDGE_MESSAGES.not_running }));
-        return;
-      }
-      const xhr = new XMLHttpRequest();
-      xhr.open("POST", `http://127.0.0.1:${state.port}/mobile/apps/upload`);
-      xhr.setRequestHeader("Content-Type", "application/octet-stream");
-      xhr.setRequestHeader("X-EFP-File-Name", safeFileName(file.name));
-      xhr.setRequestHeader("X-EFP-BS-User", credentials.username || "");
-      xhr.setRequestHeader("X-EFP-BS-Key", credentials.access_key || "");
-      if (credentials.api_base_url) xhr.setRequestHeader("X-EFP-BS-API", credentials.api_base_url);
-      if (customId) xhr.setRequestHeader("X-EFP-Custom-Id", customId);
-      const proxy = proxyForBridge();
-      if (proxy) xhr.setRequestHeader("X-EFP-Proxy", proxy);
-      xhr.timeout = 30 * 60 * 1000;
-      xhr.upload.onprogress = (event) => {
-        if (event.lengthComputable && onProgress) onProgress(event.loaded / event.total);
-      };
-      xhr.onload = () => {
-        let payload = null;
-        try {
-          payload = JSON.parse(xhr.responseText);
-        } catch (_error) {
-          payload = null;
-        }
-        if (payload && payload.ok === true) resolve(payload.data || {});
-        else reject(bridgeError(payload && payload.error ? payload.error : { code: "bridge_error", message: t("The upload failed (HTTP {status}).", { status: xhr.status }) }));
-      };
-      xhr.onerror = () => reject(bridgeError({ code: "bridge_unreachable", message: t("Could not reach the local bridge on this computer.") }));
-      xhr.onabort = () => reject(bridgeError({ code: "upload_cancelled", message: t("The upload was cancelled.") }));
-      xhr.ontimeout = () => reject(bridgeError({ code: "bridge_timeout", message: t("The upload took longer than 30 minutes.") }));
-      if (onRequest) onRequest(xhr);
-      xhr.send(file);
-    });
   }
 
   function formatBytes(bytes) {
@@ -343,94 +268,118 @@
     };
   }
 
-  // Asks the bridge after a build it is sending to BrowserStack until the
-  // build is there, reporting each answer with the rate so far; a send that
-  // failed or was cancelled ends in an error. An ask that is lost (a slow
-  // answer, a moment's "Failed to fetch") does not: the bridge keeps sending
-  // meanwhile, so onWaiting hears the last answer and the follow asks again,
-  // and only UPLOAD_STATUS_RETRIES lost asks in a row end it as
-  // bridge_unreachable. An answer clears the count.
-  async function followUpload(id, { onUpdate = null, onWaiting = null, pollMs = UPLOAD_POLL_MS, retries = UPLOAD_STATUS_RETRIES } = {}) {
-    const meter = uploadMeter();
-    let last = null;
-    let lost = 0;
-    for (;;) {
-      let upload;
-      try {
-        const data = await call("apps.upload.status", { id }, { timeoutMs: 20000 });
-        upload = data.upload || {};
-        lost = 0;
-      } catch (error) {
-        if (error.code !== "bridge_timeout" && error.code !== "bridge_unreachable") throw error;
-        lost += 1;
-        if (lost > retries) throw bridgeError({ code: "bridge_unreachable", message: t("The local bridge stopped answering while it was sending the build."), hint: t("Start it again, and look for the build on BrowserStack before uploading it again.") });
-        if (onWaiting) onWaiting(last, lost);
-        await sleep(pollMs);
-        continue;
-      }
-      last = upload;
-      meter.add(Number(upload.sent) || 0);
-      if (onUpdate) onUpdate(upload, meter.rate());
-      if (upload.status === "done") return upload.app || {};
-      if (upload.status === "failed") throw bridgeError(upload.error || { code: "upload_failed", message: t("The upload failed.") });
-      if (upload.status === "cancelled") throw bridgeError({ code: "upload_cancelled", message: t("The upload was cancelled.") });
-      await sleep(pollMs);
-    }
+  // A build's send as the panel shows it, from the bridge's job: sending
+  // (sent of total), processing (BrowserStack checks the file), then done.
+  function uploadView(job, file) {
+    const progress = job && job.progress && typeof job.progress === "object" ? job.progress : {};
+    const total = Number(progress.total) || (file && file.size) || 0;
+    const done = String(job && job.state) === "done";
+    return {
+      id: String((job && job.id) || ""),
+      status: done ? "done" : String(progress.status || "sending"),
+      sent: done ? total : Number(progress.sent) || 0,
+      total,
+      file_name: String(progress.file_name || (file && file.name) || ""),
+    };
   }
 
-  // Moves a build to BrowserStack. The copy to the local bridge comes first;
-  // a bridge that answers it as soon as it has the file (upload_status on
-  // /ping) is then asked after the send until the build is there, while an
-  // older bridge answers the copy request itself once it is. onCopy hears the
-  // copy's fraction, onStarted the bridge's upload record, onSend each status
-  // answer with the rate, onWaiting a lost ask with the last answer;
+  // Moves a build to BrowserStack in two legs. The copy to the local bridge
+  // comes first: the build is staged there like any other file. The bridge's
+  // send to BrowserStack is then a job, followed until the build is there: a
+  // send that failed ends in its error, one that was cancelled as
+  // upload_cancelled. An ask that is lost (a slow answer, a moment's "Failed
+  // to fetch") does not end it: the bridge keeps sending meanwhile, and only
+  // `retries` lost asks in a row end it as bridge_unreachable. onCopy hears
+  // the copy's fraction, onStarted the send as it starts, onSend each answer
+  // with the rate so far, onWaiting a lost ask with the last answer;
   // controller.cancel() gives up whichever leg is under way.
   async function transferBuild(file, { credentials, customId, onCopy = null, onStarted = null, onSend = null, onWaiting = null, controller = {}, pollMs = UPLOAD_POLL_MS, retries = UPLOAD_STATUS_RETRIES } = {}) {
+    const client = bridge();
+    if (!client || !bridgeView().alive) throw bridgeError({ code: "bridge_unreachable", message: BRIDGE_MESSAGES.not_running });
+    const cancelled = () => bridgeError({ code: "upload_cancelled", message: t("The upload was cancelled.") });
     let request = null;
-    let uploadId = "";
+    let jobId = "";
     let askedToStop = false;
     const stop = async () => {
       askedToStop = true;
-      await call("apps.upload.cancel", { id: uploadId }, { timeoutMs: 15000 });
+      const stopped = await client.stopJob(jobId);
+      // The job's own end is the answer, whatever it ended as.
+      if (!stopped.ok && !stopped.job) throw transportError(stopped.error);
     };
     controller.cancelled = false;
     controller.cancel = async () => {
       controller.cancelled = true;
-      if (uploadId) await stop();
+      if (jobId) await stop();
       else if (request) request.abort();
     };
-    const data = await uploadBuild(file, { credentials, customId, onProgress: onCopy, onRequest: (xhr) => { request = xhr; } });
-    const upload = data.upload && data.upload.id ? data.upload : null;
-    if (!upload) return data.app || {};
-    uploadId = upload.id;
-    if (onStarted) onStarted(upload);
+    let staged;
+    try {
+      staged = await client.stage(file, "mobile", {
+        name: safeFileName(file.name),
+        timeoutMs: BUILD_COPY_TIMEOUT_MS,
+        onProgress: onCopy,
+        onRequest: (xhr) => { request = xhr; },
+      });
+    } catch (error) {
+      const detail = (error && error.bridgeError) || { code: "bridge_error", message: String(error && error.message ? error.message : error) };
+      if (detail.code === "upload_cancelled") throw cancelled();
+      if (detail.code === "bridge_timeout") throw bridgeError({ code: "bridge_timeout", message: t("The upload took longer than 30 minutes.") });
+      throw transportError(detail);
+    }
+    request = null;
     // A cancel that came while the bridge was answering the copy.
-    if (controller.cancelled && !askedToStop) await stop();
-    return followUpload(uploadId, { onUpdate: onSend, onWaiting, pollMs, retries });
+    if (controller.cancelled) throw cancelled();
+    const params = { file_id: staged.id };
+    if (customId) params.custom_id = customId;
+    const meter = uploadMeter();
+    let last = null;
+    const outcome = await client.run("mobile.apps.upload", params, {
+      credentials: credentials || {},
+      proxy: proxyForBridge(),
+      waitBudgetMs: BUILD_SEND_BUDGET_MS,
+      retries,
+      retryMs: pollMs,
+      onJob: (job) => {
+        if (!job || !job.id) return;
+        const upload = uploadView(job, file);
+        if (!jobId) {
+          jobId = upload.id;
+          if (onStarted) onStarted(upload);
+          // A cancel that came while the send was starting.
+          if (controller.cancelled && !askedToStop) stop().catch(() => {});
+        }
+        last = upload;
+        meter.add(upload.sent);
+        if (onSend) onSend(upload, meter.rate());
+      },
+      onLost: (_job, lost) => {
+        if (onWaiting) onWaiting(last, lost);
+      },
+    });
+    if (outcome.ok) return (outcome.result && outcome.result.app) || {};
+    const error = outcome.error || {};
+    if ((outcome.job && String(outcome.job.state) === "stopped") || error.code === "upload_cancelled" || error.code === "stopped") throw cancelled();
+    if (error.code === "bridge_unreachable") {
+      throw bridgeError({ code: "bridge_unreachable", message: t("The local bridge stopped answering while it was sending the build."), hint: t("Start it again, and look for the build on BrowserStack before uploading it again.") });
+    }
+    throw transportError(error.code ? error : { code: "upload_failed", message: t("The upload failed.") });
   }
 
-  // The panel starts the bridge for its /mobile routes only: browser=off
-  // keeps the EFP browser window (the chat's browser automation) closed; a
-  // browser command from the chat opens it later.
+  // The panel starts the bridge for mobile recording only: browser=off keeps
+  // the EFP browser window (the chat's browser automation) closed; a browser
+  // command from the chat opens it later. The same link connects a bridge
+  // that runs already to this browser: it carries the pairing key.
   function launchBridge() {
-    const anchor = document.createElement("a");
-    anchor.href = `efp-bridge://start?origin=${encodeURIComponent(window.location.origin)}&port=${PORTS[0]}&browser=off`;
-    anchor.rel = "noopener";
-    anchor.style.display = "none";
-    document.body.appendChild(anchor);
-    anchor.click();
-    window.setTimeout(() => anchor.remove(), 0);
+    const client = bridge();
+    if (client) client.launch({ noBrowser: true });
   }
 
   async function launchAndWait(timeoutMs = 10000) {
+    const client = bridge();
+    if (!client) return bridgeView();
     launchBridge();
-    const startedAt = Date.now();
-    while (Date.now() - startedAt < timeoutMs) {
-      await sleep(700);
-      const state = await probe({ force: true });
-      if (state.alive) return state;
-    }
-    return probe({ force: true });
+    await client.waitFor({ timeoutMs, port: client.view().port || client.portRange[0], intervalMs: 700 });
+    return bridgeView();
   }
 
   // ---- shared helpers -------------------------------------------------------
@@ -554,19 +503,32 @@
     readProxyFields(root);
     const state = await probe({ force: true });
     const problem = bridgeProblem(state);
-    if (problem) setInline(status, BRIDGE_MESSAGES[problem], problem === "not_running" ? "warning" : "error");
+    if (problem) setInline(status, BRIDGE_MESSAGES[problem], startable(problem) ? "warning" : "error");
     else setInline(status, state.version ? t("Local bridge ready on 127.0.0.1:{port} (version {version}).", { port: state.port, version: state.version }) : t("Local bridge ready on 127.0.0.1:{port}.", { port: state.port }), "success");
-    if (start) start.classList.toggle("hidden", problem !== "not_running");
+    if (start) {
+      start.classList.toggle("hidden", !startable(problem));
+      // A bridge that runs already is connected to this browser, not started.
+      start.textContent = problem === "not_paired" ? t("Connect") : t("Start bridge");
+    }
+  }
+
+  // What the start link mends: a bridge that is not running is started, and
+  // one that runs without knowing this browser is connected to it.
+  function startable(problem) {
+    return problem === "not_running" || problem === "not_paired";
   }
 
   async function startBridgeFromOverview(button) {
     const root = button.closest("[data-mobile-overview]");
-    button.disabled = true;
+    // The button turns while the link does its work and keeps its size.
+    const restore = typeof window.portalBusyButton === "function" ? window.portalBusyButton(button, t("Starting…")) : null;
+    if (!restore) button.disabled = true;
     setInline(root && root.querySelector("[data-mobile-bridge-status]"), t("Starting the local bridge… allow the efp-bridge link if Chrome asks."), "");
     try {
       await launchAndWait();
     } finally {
-      button.disabled = false;
+      if (restore) restore();
+      else button.disabled = false;
       if (root) await refreshOverview(root);
     }
   }
@@ -970,11 +932,11 @@
       if (!problem) {
         main = `<span class="efp-card-meta">${t("Local bridge on 127.0.0.1:{port}", { port: esc(view.bridge.port) })}</span>`;
       } else {
-        const start = problem === "not_running"
-          ? `<button type="button" class="portal-btn is-primary" data-recording-action="start-bridge"${view.busy === "bridge" ? " disabled" : ""}><i data-lucide="plug" class="w-4 h-4"></i>${t("Start bridge")}</button>`
+        const start = startable(problem)
+          ? `<button type="button" class="portal-btn is-primary" data-recording-action="start-bridge"${view.busy === "bridge" ? " disabled" : ""}><i data-lucide="plug" class="w-4 h-4"></i>${problem === "not_paired" ? t("Connect") : t("Start bridge")}</button>`
           : "";
         main = `
-          <div class="portal-inline-state is-visible ${problem === "not_running" ? "is-warning" : "is-error"}">${esc(BRIDGE_MESSAGES[problem])}</div>
+          <div class="portal-inline-state is-visible ${startable(problem) ? "is-warning" : "is-error"}">${esc(BRIDGE_MESSAGES[problem])}</div>
           <div class="efp-card-actions">${start}<button type="button" class="portal-btn is-secondary" data-recording-action="check-bridge"><i data-lucide="refresh-cw" class="w-4 h-4"></i>${t("Check again")}</button></div>`;
       }
     }
@@ -1097,16 +1059,12 @@
     writeStorage(DEVICE_KEY_PREFIX + platform, String(name || "").trim());
   }
 
-  function deviceListAvailable() {
-    return bridgeView().deviceList;
-  }
-
   // Lists the platform's devices through the bridge, once per platform. A
-  // bridge without devices.list, or a list that cannot be had, leaves the
-  // free-text field; the panel asks again when it is opened anew.
+  // list that cannot be had leaves the free-text field; the panel asks again
+  // when it is opened anew.
   function loadDevices(platform) {
     platform = platform === "ios" ? "ios" : "android";
-    if (!deviceListAvailable() || !credentials() || view.devices[platform] !== undefined) {
+    if (!credentials() || view.devices[platform] !== undefined) {
       renderDeviceChoices();
       return Promise.resolve(Array.isArray(view.devices[platform]) ? view.devices[platform] : null);
     }
@@ -1180,15 +1138,13 @@
   // the bridge has listed them, else the free-text field, which says why.
   function deviceFieldHtml(platform) {
     const devices = view.devices[platform];
-    const listable = deviceListAvailable() && Boolean(credentials());
+    const listable = Boolean(credentials());
     if (listable && devices === undefined) {
       return `<select class="portal-form-select" data-recording-device-name aria-label="${t("Device")}" disabled><option value="">${t("Looking for devices…")}</option></select>`;
     }
     if (!Array.isArray(devices) || !devices.length) {
-      const bridge = bridgeView();
       let note = t("Type a BrowserStack device name, or leave it empty for the newest phone.");
-      if (bridge.alive && !bridge.deviceList) note = t("A BrowserStack device name. This local bridge is older: install it again from Connectors > Local bridge to choose from a list, with the newest phone as the default.");
-      else if (devices === null && view.devicesError) note = t("Could not list the devices ({error}). Type a name, or leave it empty for the newest phone.", { error: view.devicesError });
+      if (devices === null && view.devicesError) note = t("Could not list the devices ({error}). Type a name, or leave it empty for the newest phone.", { error: view.devicesError });
       return `<input class="portal-form-input" data-recording-device-name placeholder="${platform === "ios" ? "iPhone 17" : "Google Pixel 8"}" value="${esc(rememberedDevice(platform))}" autocomplete="off" spellcheck="false" />
         <span class="portal-inline-note">${esc(note)}</span>`;
     }
@@ -1981,8 +1937,11 @@
     } finally {
       view.busy = "";
     }
-    if (bridgeProblem(view.bridge)) {
-      setStatus(t("The bridge did not start. Install it from Connectors > Local bridge, or start it from there and check again."), "error");
+    const problem = bridgeProblem(view.bridge);
+    if (problem) {
+      // The link did its part when the bridge runs and knows this browser;
+      // what is left (an old bridge, recording switched off) has its own words.
+      setStatus(startable(problem) ? t("The bridge did not start. Install it from Connectors > Local bridge, or start it from there and check again.") : BRIDGE_MESSAGES[problem], "error");
       renderBar();
       return;
     }
@@ -3514,11 +3473,9 @@ p{margin:6px 0;font-size:14px;line-height:1.5;color:#52606d}
       return;
     }
     if (!ensureReady() || view.upload) return;
-    // With a bridge that answers as soon as it has the file, the copy to it
-    // is the first part of the bar and the send to BrowserStack the rest; an
-    // older bridge's bar is the copy alone, then a wait that says how long.
-    const legacy = !(view.bridge && view.bridge.uploadStatus);
-    const copyShare = legacy ? 1 : UPLOAD_COPY_SHARE;
+    // The copy to the bridge is the first part of the bar and the send to
+    // BrowserStack, which takes the time, the rest.
+    const copyShare = UPLOAD_COPY_SHARE;
     const controller = {};
     view.upload = { id: "", fileName: file.name, total: file.size, since: Date.now(), fraction: 0, controller };
     view.busy = "upload";
@@ -3529,7 +3486,6 @@ p{margin:6px 0;font-size:14px;line-height:1.5;color:#52606d}
       const bar = panelRoot()?.querySelector("[data-recording-upload-progress] i");
       if (bar) bar.style.width = `${Math.round(view.upload.fraction * 100)}%`;
     };
-    let waitTimer = 0;
     setStatus(t("Copying {name} to the local bridge…", { name: file.name }), "");
     try {
       const app = await transferBuild(file, {
@@ -3538,14 +3494,6 @@ p{margin:6px 0;font-size:14px;line-height:1.5;color:#52606d}
         controller,
         onCopy: (fraction) => {
           setBar(fraction * copyShare);
-          if (legacy && fraction >= 1 && !waitTimer) {
-            // An older bridge answers once the build is on BrowserStack, with
-            // no word meanwhile: say how long that has been.
-            const since = Date.now();
-            const waiting = () => setStatus(t("Sending {name} on to BrowserStack… ({elapsed})", { name: file.name, elapsed: elapsedLabel(since) }), "");
-            waiting();
-            waitTimer = window.setInterval(waiting, 1000);
-          }
         },
         onStarted: (upload) => {
           if (view.upload) view.upload.id = upload.id;
@@ -3573,7 +3521,6 @@ p{margin:6px 0;font-size:14px;line-height:1.5;color:#52606d}
       if (error.code === "upload_cancelled") setStatus(t("The upload of {name} was cancelled.", { name: file.name }), "warning");
       else setStatus(errorText(error), "error");
     } finally {
-      window.clearInterval(waitTimer);
       view.upload = null;
       view.busy = "";
       applyUploadState();
@@ -4031,7 +3978,6 @@ p{margin:6px 0;font-size:14px;line-height:1.5;color:#52606d}
     elapsedLabel,
     uploadProgressText,
     uploadMeter,
-    followUpload,
     transferBuild,
   });
 })();

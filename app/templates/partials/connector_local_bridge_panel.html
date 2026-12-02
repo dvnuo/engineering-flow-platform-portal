@@ -1,8 +1,10 @@
 {# Connectors → Local bridge: the EFP local bridge (the efp-bridge program on the
-   member's PC) in two setup steps, then its two capabilities: browser
-   automation in the EFP Chrome window, and mobile recording for the Recording
+   member's PC) in three setup steps (download, start and connect, choose what
+   it may do), then how chats use it and mobile recording for the Recording
    panel. Live status comes from static/js/connectors/local_bridge.js, which
-   probes the bridge on 127.0.0.1. #}
+   asks the bridge on 127.0.0.1 through static/js/connectors/bridge_client.js.
+   What the bridge may do is switched on and off on its own settings page, on
+   the member's computer; this panel shows it and links there. #}
 <div class="portal-panel-stack portal-connector-panel"
      id="connector-panel-root"
      data-connector-type="{{ connector.type }}"
@@ -18,7 +20,10 @@
     <p class="portal-panel-note">{{ tv(connector.description) }}</p>
     <div class="portal-connector-status" role="status">
       <span>{{ t("Bridge:") }} <strong data-connector-status="bridge">{{ t("checking…") }}</strong></span>
+      <span>{{ t("Browser:") }} <strong data-bridge-capability-state="browser">–</strong></span>
       <span>{{ t("Browser window:") }} <strong data-connector-status="session">–</strong></span>
+      <span>{{ t("Files:") }} <strong data-bridge-capability-state="files">–</strong></span>
+      <span>{{ t("Terminal:") }} <strong data-bridge-capability-state="terminal">–</strong></span>
       <span>{{ t("Mobile recording:") }} <strong data-connector-status="mobile">–</strong></span>
       <span>{{ t("Last test:") }} <strong data-connector-status="verified">{{ (connector.last_verified_at or t('never'))|replace('T', ' ')|truncate(19, True, '') }}</strong></span>
       <button type="button" class="composer-pill-btn" data-connector-action="refresh" title="{{ t('Check again') }}">
@@ -29,7 +34,7 @@
         set blocks escape what they hold, so the filled sentence is safe. -#}
     {% set program_html %}<code>efp-bridge</code>{% endset %}
     <p class="portal-panel-note">
-      {{ t("One program on your PC, {program}, does both. Everything runs on your PC; the Portal only relays requests while a chat is open in this tab.", program=program_html)|safe }}
+      {{ t("One program on your PC, {program}, does all of it. Everything runs on your PC; the Portal only relays requests while a chat is open in this tab.", program=program_html)|safe }}
     </p>
   </section>
 
@@ -44,6 +49,7 @@
       {{ t("Create the folder if it is missing and overwrite any files already there.") }}
       {{ t("No administrator rights are needed.") }}
       {{ t("The package holds the {program} program, {mobile_auto} for mobile recordings, the installer for that system, and a README.", program=program_html, mobile_auto=mobile_auto_html)|safe }}
+      {{ t("A bridge installed before this Portal was updated has to be replaced: stop it, then download and install it again.") }}
     </p>
     <div class="portal-setup-guide-links">
       <a class="portal-btn is-primary" href="{{ download_url }}" download data-connector-download-primary data-platform="{{ primary_platform }}">
@@ -64,29 +70,59 @@
   <section class="portal-panel-section portal-connector-step" data-connector-step="2">
     <div class="portal-settings-section-title">
       <span class="portal-section-accent" aria-hidden="true"></span>
-      <h6>{{ t("Step 2 · Install and start the bridge") }}</h6>
+      <h6>{{ t("Step 2 · Install, start and connect the bridge") }}</h6>
     </div>
-    {% set cmd_html %}<code>install-bridge.cmd</code>{% endset %}{% set sh_html %}<code>./install-bridge.sh</code>{% endset %}{% set link_html %}<code>efp-bridge://</code>{% endset %}{% set register_html %}<code>efp-bridge register</code>{% endset %}{% set start_bridge_html %}<strong>{{ t("Start bridge") }}</strong>{% endset %}{% set start_url_html %}<code>{{ start_url or portal_origin }}</code>{% endset %}
+    {% set cmd_html %}<code>install-bridge.cmd</code>{% endset %}{% set sh_html %}<code>./install-bridge.sh</code>{% endset %}{% set link_html %}<code>efp-bridge://</code>{% endset %}{% set register_html %}<code>efp-bridge register</code>{% endset %}{% set start_bridge_html %}<strong>{{ t("Start bridge") }}</strong>{% endset %}{% set connect_html %}<strong>{{ t("Connect") }}</strong>{% endset %}{% set start_url_html %}<code>{{ start_url or portal_origin }}</code>{% endset %}
     <ol class="portal-setup-guide-steps">
       <li>{{ t("In the unzipped folder, double-click {cmd} (Windows) or run {sh} (macOS, Linux); it asks nothing.", cmd=cmd_html, sh=sh_html)|safe }} {{ t("It registers the {link} link for your account only (no admin, no autostart).", link=link_html)|safe }} {{ t("The Portal address is not needed here: {start} below passes it to the bridge.", start=start_bridge_html)|safe }} {{ t("Equivalent command: {command}", command=register_html)|safe }}</li>
       <li>{{ t('Click {start} below. Chrome asks whether to open the EFP bridge: allow it (tick "always allow" to skip the prompt next time).', start=start_bridge_html)|safe }}</li>
+      <li>{{ t("The link also connects the bridge to this browser: it hands over a key this browser keeps, and the bridge answers nobody without it. A bridge that runs already but does not know this browser shows {connect} here instead; click it once.", connect=connect_html)|safe }}</li>
       <li>{{ t("A new Chrome window titled EFP opens with {url} as its only tab. Sign in to your work sites there once; the window keeps its own logins.", url=start_url_html)|safe }}</li>
       <li>{{ t("Closed that window? The bridge keeps running in the background: click {start} again to reopen it, or just send a message; the next browser action reopens it.", start=start_bridge_html)|safe }}</li>
     </ol>
     <div class="portal-setup-guide-links">
       <a class="portal-btn is-secondary" href="efp-bridge://start" data-connector-launch-link data-connector-action="launch">
-        <i data-lucide="play" class="w-4 h-4"></i> {{ t("Start bridge") }}
+        <i data-lucide="play" class="w-4 h-4"></i> <span data-connector-launch-label>{{ t("Start bridge") }}</span>
       </a>
     </div>
     <div class="portal-inline-state hidden" data-connector-result="launch"></div>
+    <details class="portal-collapsible">
+      <summary class="portal-collapsible-summary"><span>{{ t("The link is blocked on this computer") }}</span></summary>
+      <p class="portal-panel-note">{{ t("Run this in a terminal on this computer instead. It does what the button does: it starts the bridge, or connects one that runs already.") }}</p>
+      <div class="portal-connector-command">
+        <code data-connector-launch-command>efp-bridge launch "efp-bridge://start"</code>
+        <button type="button" class="composer-pill-btn" data-connector-action="copy-command" title="{{ t('Copy the command') }}">
+          <i data-lucide="copy" class="w-4 h-4"></i><span>{{ t("Copy") }}</span>
+        </button>
+      </div>
+    </details>
   </section>
 
-  <section class="portal-panel-section portal-connector-step" data-connector-step="3" data-connector-capability="browser">
+  <section class="portal-panel-section portal-connector-step" data-connector-step="3" data-connector-capability="settings">
     <div class="portal-settings-section-title">
       <span class="portal-section-accent" aria-hidden="true"></span>
-      <h6><i data-lucide="globe" class="w-4 h-4"></i> {{ t("Browser automation") }}</h6>
+      <h6>{{ t("Step 3 · Choose what the bridge may do") }}</h6>
     </div>
-    <p class="portal-panel-note">{{ t("Assistants read and operate pages in the EFP Chrome window, a separate window with its own profile, so you sign in there once. The test asks the bridge for its version and lists the tabs open in that window. Nothing is changed on any page.") }}</p>
+    <p class="portal-panel-note">{{ t("The bridge has a settings page of its own, on your computer, with one switch for each thing it can do. Only you can change them there: the Portal and your assistants can see what is switched on, never switch it.") }}</p>
+    <ul class="portal-setup-guide-steps">
+      <li><strong>{{ t("Browser") }}</strong>: {{ t("assistants read and operate pages in the EFP Chrome window. On after an install.") }}</li>
+      <li><strong>{{ t("Mobile recording") }}</strong>: {{ t("the Mobile testing panel records on BrowserStack devices from this computer. On after an install.") }}</li>
+      <li><strong>{{ t("Files") }}</strong>: {{ t("assistants read and write files in the folders you authorise there, and copy files between those folders and their workspace. Off until you switch it on and add a folder.") }}</li>
+      <li><strong>{{ t("Terminal") }}</strong>: {{ t("assistants run command lines in your own shell, as you. A shell can start any program and read any file you can, so the folders above do not limit it. Off until you switch it on; a command line no rule of yours allows waits for your confirmation in the chat.") }}</li>
+    </ul>
+    <div class="portal-setup-guide-links">
+      <a class="portal-btn is-secondary" data-bridge-settings-link target="_blank" rel="noopener noreferrer" aria-disabled="true">
+        <i data-lucide="sliders-horizontal" class="w-4 h-4"></i> {{ t("Bridge settings") }}
+      </a>
+    </div>
+  </section>
+
+  <section class="portal-panel-section portal-connector-step" data-connector-step="4" data-connector-capability="chat">
+    <div class="portal-settings-section-title">
+      <span class="portal-section-accent" aria-hidden="true"></span>
+      <h6><i data-lucide="message-square" class="w-4 h-4"></i> {{ t("In your chats") }}</h6>
+    </div>
+    <p class="portal-panel-note">{{ t("The test asks the bridge for its version and, where the browser is switched on, lists the tabs open in the EFP Chrome window, a separate window with its own profile where you sign in once. Nothing is changed on any page.") }}</p>
     <div class="portal-setup-guide-links">
       <button type="button" class="portal-btn is-secondary" data-connector-action="test">
         <i data-lucide="activity" class="w-4 h-4"></i> {{ t("Test connection") }}
@@ -95,11 +131,11 @@
     <div class="portal-inline-state hidden" data-connector-result="test"></div>
     <label class="portal-toggle-row">
       <input type="checkbox" data-connector-field="enabled" {% if connector.enabled %}checked{% endif %} />
-      <span><strong>{{ t("Enabled") }}</strong><small>{{ t("Assistants may use the EFP Chrome window through the bridge on this PC.") }}</small></span>
+      <span><strong>{{ t("Enabled") }}</strong><small>{{ t("Assistants may use the bridge on this PC, for what is switched on in its settings.") }}</small></span>
     </label>
     <label class="portal-toggle-row">
       <input type="checkbox" data-connector-field="auto_enable_in_new_chats" {% if connector.config.auto_enable_in_new_chats is not defined or connector.config.auto_enable_in_new_chats %}checked{% endif %} />
-      <span><strong>{{ t("On by default in new chats") }}</strong><small>{{ t("The composer toggle starts switched on; you can turn it off per chat.") }}</small></span>
+      <span><strong>{{ t("On by default in new chats") }}</strong><small>{{ t("The composer's Local bridge pill starts switched on; you can turn it off per chat.") }}</small></span>
     </label>
     <label class="portal-toggle-row">
       <span><strong>{{ t("Bridge port") }}</strong><small>{{ t("Default 8765. Change only if another program uses it.") }}</small></span>
@@ -113,7 +149,7 @@
     <div class="portal-inline-state hidden" data-connector-result="save"></div>
   </section>
 
-  <section class="portal-panel-section portal-connector-step" data-connector-step="4" data-connector-capability="mobile">
+  <section class="portal-panel-section portal-connector-step" data-connector-step="5" data-connector-capability="mobile">
     <div class="portal-settings-section-title">
       <span class="portal-section-accent" aria-hidden="true"></span>
       <h6><i data-lucide="smartphone" class="w-4 h-4"></i> {{ t("Mobile recording") }}</h6>

@@ -502,7 +502,7 @@ CONNECTOR_REGISTRY: dict[str, ConnectorSpec] = {
         icon="laptop",
         category="Local devices & tools",
         description=N_(
-            "The EFP local bridge on your own PC. Assistants read and operate pages in a Chrome window with your existing logins, and the Mobile testing panel records mobile tests on BrowserStack devices from this computer. Nothing leaves your machine except what you ask the assistant to look at."
+            "The EFP local bridge on your own PC. Assistants read and operate pages in a Chrome window with your existing logins and, where you switch it on, work with files in folders you authorise and run command lines in your shell; the Mobile testing panel records mobile tests on BrowserStack devices from this computer. What the bridge may do is switched on and off on your own computer, by you alone."
         ),
         panel_template="partials/connector_local_bridge_panel.html",
         guidance_key=LOCAL_BRIDGE_TYPE,

@@ -302,6 +302,89 @@ def _websocket_connect_header_kwargs(headers: dict[str, str]) -> dict[str, dict[
 
 
 _CONNECTOR_CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+# What the local bridge can be asked for on an assistant's behalf: the page
+# names the ones switched on on the member's computer (CONNECTORS_CONTRACT
+# section 2). Mobile recording is the Mobile testing panel's, never a tool.
+_LOCAL_BRIDGE_PROTOCOL_VERSION = 2
+_LOCAL_BRIDGE_CAPABILITIES = ("browser", "files", "terminal")
+_LOCAL_BRIDGE_OS = ("windows", "darwin", "linux")
+_LOCAL_BRIDGE_SHELL_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
+_LOCAL_BRIDGE_MAX_PATH_CHARS = 400
+_LOCAL_BRIDGE_MAX_FOLDERS = 32
+
+
+def _local_bridge_path(value) -> str:
+    """A path on the member's computer as the page reported it, or ``""``."""
+
+    if not isinstance(value, str):
+        return ""
+    text = value.strip()
+    if not text or len(text) > _LOCAL_BRIDGE_MAX_PATH_CHARS or any(ord(char) < 32 for char in text):
+        return ""
+    return text
+
+
+def _local_bridge_computer(hint) -> dict:
+    """What the page said about the member's computer, bounded.
+
+    The values are the page's own reading of the bridge's ``/ping``: they tell
+    the runtime how to address the computer (its system, the default shell,
+    the folders the member authorised) and are kept as data. Anything that
+    does not fit is dropped rather than repaired.
+    """
+
+    if not isinstance(hint, dict):
+        return {}
+    computer: dict = {}
+    os_name = hint.get("os")
+    if isinstance(os_name, str) and os_name in _LOCAL_BRIDGE_OS:
+        computer["os"] = os_name
+    shell = hint.get("shell")
+    if isinstance(shell, str) and _LOCAL_BRIDGE_SHELL_RE.fullmatch(shell):
+        computer["shell"] = shell
+    home = _local_bridge_path(hint.get("home"))
+    if home:
+        computer["home"] = home
+    folders = hint.get("folders")
+    if isinstance(folders, list):
+        kept: list[dict] = []
+        for folder in folders:
+            if len(kept) >= _LOCAL_BRIDGE_MAX_FOLDERS:
+                break
+            if not isinstance(folder, dict):
+                continue
+            path = _local_bridge_path(folder.get("path"))
+            access = folder.get("access")
+            if not path or access not in ("read", "write"):
+                continue
+            kept.append({"path": path, "access": access})
+        computer["folders"] = kept
+    return computer
+
+
+def _local_bridge_hint(hint: dict) -> dict | None:
+    """The local bridge's part of the injected entry, or ``None`` to omit it.
+
+    A hint that speaks an older protocol, or names nothing an assistant can
+    use, is treated like a connector the member has not enabled.
+    """
+
+    protocol_version = hint.get("protocol_version")
+    if not isinstance(protocol_version, int) or isinstance(protocol_version, bool):
+        return None
+    if protocol_version < _LOCAL_BRIDGE_PROTOCOL_VERSION:
+        return None
+    requested = hint.get("capabilities")
+    if not isinstance(requested, list):
+        return None
+    capabilities = [name for name in _LOCAL_BRIDGE_CAPABILITIES if name in requested]
+    if not capabilities:
+        return None
+    return {
+        "protocol_version": protocol_version,
+        "capabilities": capabilities,
+        "computer": _local_bridge_computer(hint.get("computer")),
+    }
 
 
 def _inject_connectors_metadata(payload: dict, db, user) -> dict:
@@ -311,6 +394,10 @@ def _inject_connectors_metadata(payload: dict, db, user) -> dict:
     enabled it is decided here from ``user_connectors``. The runtime treats
     ``metadata.connectors`` like any other Portal-vouched metadata, so nothing
     from the request body is copied through unchecked (CONNECTORS_CONTRACT §2).
+    What the local bridge may do is the member's to switch on, on their own
+    computer: the page reports it, and it reaches the runtime bounded and as
+    data, where it decides which tools an assistant is offered and never what
+    the bridge allows.
     """
 
     requested = payload.pop("connectors", None)
@@ -318,6 +405,8 @@ def _inject_connectors_metadata(payload: dict, db, user) -> dict:
     if not isinstance(metadata, dict):
         return payload
     metadata.pop("connectors", None)
+    # A flag of protocol 1; nothing reads it any more and a client must not
+    # be able to plant it.
     metadata.pop("enable_browser_tool", None)
     if not isinstance(requested, dict) or not requested:
         return payload
@@ -336,19 +425,21 @@ def _inject_connectors_metadata(payload: dict, db, user) -> dict:
         client_id = str(hint.get("client_id") or "").strip()
         if not _CONNECTOR_CLIENT_ID_RE.fullmatch(client_id):
             continue
-        protocol_version = hint.get("protocol_version")
-        if not isinstance(protocol_version, int) or isinstance(protocol_version, bool):
-            protocol_version = 1
-        injected[connector_type] = {
-            "enabled": True,
-            "client_id": client_id,
-            "protocol_version": protocol_version,
-            "config": dict(enabled.get(connector_type) or {}),
-        }
+        entry: dict = {"enabled": True, "client_id": client_id}
+        if connector_type == "local_bridge":
+            bridge = _local_bridge_hint(hint)
+            if bridge is None:
+                continue
+            entry.update(bridge)
+        else:
+            protocol_version = hint.get("protocol_version")
+            if not isinstance(protocol_version, int) or isinstance(protocol_version, bool):
+                protocol_version = 1
+            entry["protocol_version"] = protocol_version
+        entry["config"] = dict(enabled.get(connector_type) or {})
+        injected[connector_type] = entry
     if injected:
         metadata["connectors"] = injected
-        if "local_bridge" in injected:
-            metadata["enable_browser_tool"] = True
     return payload
 
 
