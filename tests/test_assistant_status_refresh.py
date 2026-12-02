@@ -8,6 +8,7 @@ half minute. The front-end half (polling, optimistic states, wake-on-send,
 slow-start escalation) is pinned by static assertions at the bottom.
 """
 
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -156,6 +157,34 @@ def test_batch_status_reads_through_cache_but_actions_invalidate(monkeypatch):
         )
         after = client.get("/api/agents/status").json()["statuses"]
         assert {row["id"]: row["status"] for row in after}[agents["mine"].id] == "stopped"
+    finally:
+        cleanup()
+
+
+def test_list_and_status_readings_carry_the_last_use(monkeypatch):
+    # The sidebar shows when each assistant was last used; the list has it on
+    # load and every status reading refreshes it, so it never waits for a reload.
+    client, db, agents, cleanup = _client()
+    try:
+        monkeypatch.setattr(
+            "app.api.agents.k8s_service.get_agent_runtime_status",
+            lambda agent: SimpleNamespace(status="running", message=None, cpu_usage=None, memory_usage=None),
+        )
+        used = db.get(Agent, agents["mine"].id)
+        used.last_activity_at = datetime(2026, 11, 30, 9, 30, 0)
+        db.commit()
+
+        listed = {row["id"]: row for row in client.get("/api/agents/mine").json()}
+        assert listed[agents["mine"].id]["last_activity_at"] == "2026-11-30T09:30:00"
+        shared = {row["id"]: row for row in client.get("/api/agents/public").json()}
+        assert shared[agents["public"].id]["last_activity_at"] is None
+
+        batch = {row["id"]: row for row in client.get("/api/agents/status").json()["statuses"]}
+        assert batch[agents["mine"].id]["last_activity_at"] == "2026-11-30T09:30:00"
+        assert batch[agents["public"].id]["last_activity_at"] is None
+
+        single = client.get(f"/api/agents/{agents['mine'].id}/status").json()
+        assert single["last_activity_at"] == "2026-11-30T09:30:00"
     finally:
         cleanup()
 

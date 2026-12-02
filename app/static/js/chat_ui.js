@@ -8105,6 +8105,71 @@ function agentScopeLabel(agent) {
   return t("Shared by User {id}", { id: agent?.owner_user_id ?? "-" });
 }
 
+// When the assistant was last used through the Portal (chat, files, a start).
+// The list carries it and so does every status reading; the later one wins.
+function agentLastActivityMs(agent) {
+  const readings = [agent?.last_activity_at, state.agentStatus.get(agent?.id)?.last_activity_at]
+    .map((value) => (value ? runtimeTimestampMs(value) : NaN))
+    .filter((ms) => Number.isFinite(ms));
+  return readings.length ? Math.max(...readings) : NaN;
+}
+
+// "2h ago" in the page's language: short enough for the corner of a sidebar
+// row. Empty for an assistant nobody has used yet.
+function formatAgentLastUsed(ms, now = Date.now()) {
+  if (!Number.isFinite(ms)) return "";
+  const seconds = Math.max(0, Math.round((now - ms) / 1000));
+  if (seconds < 60) return t("just now");
+  const locale = (typeof window !== "undefined" && window.EFP_I18N && window.EFP_I18N.locale) || "en";
+  let formatter = null;
+  try {
+    formatter = new Intl.RelativeTimeFormat(locale, { numeric: "always", style: "narrow" });
+  } catch (error) {
+    formatter = new Intl.RelativeTimeFormat("en", { numeric: "always", style: "narrow" });
+  }
+  const steps = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60]];
+  for (const [unit, size] of steps) {
+    if (seconds >= size) return formatter.format(-Math.floor(seconds / size), unit);
+  }
+  return t("just now");
+}
+
+// The second line of a sidebar row, after the status word: what the member
+// wrote about the assistant, or what is happening to it while that matters
+// more (starting up, or an error to read).
+function agentRowNote(agent, health) {
+  if (health?.key === "attention" || health?.busy) return String(health.detail || "");
+  return compactText(agent?.description, 160);
+}
+
+// Everything the row cannot fit, for the hover hint.
+function agentRowHoverText(agent, status, health) {
+  const lines = [agent?.name || t("Assistant"), t("Status: {status}", { status }), health.detail];
+  const description = compactText(agent?.description, 300);
+  if (description) lines.push(description);
+  const lastUsedMs = agentLastActivityMs(agent);
+  if (Number.isFinite(lastUsedMs)) {
+    const time = new Date(lastUsedMs).toLocaleString([], { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    lines.push(t("Last used: {time}", { time }));
+  }
+  return lines.join("\n");
+}
+
+function agentRowAriaLabel(agent, status, health) {
+  const parts = [`${agent?.name || t("Assistant")}.`, `${t("Status {status}", { status })}.`, health.detail];
+  const description = compactText(agent?.description, 300);
+  if (description) parts.push(description);
+  return parts.join(" ");
+}
+
+// A row that has been hovered keeps its hint in data-tooltip (tooltips.js
+// retires the title), and that copy wins over a title written later; go
+// through setTooltip so the hint follows the row.
+function setAgentRowHoverText(row, text) {
+  if (typeof setTooltip === "function") setTooltip(row, text);
+  else row.title = text;
+}
+
 function agentMatchesFilters(agent) {
   const filters = state.agentFilters || {};
   const health = agentHealth(agent);
@@ -8187,8 +8252,8 @@ function renderAgentList() {
       row.dataset.agentId = agent.id;
       row.className = `portal-agent-row is-${safe(health.tone)}${isActive ? " is-active" : ""}`;
       if (isActive) row.setAttribute("aria-current", "true");
-      row.title = `${agent.name || t("Assistant")}\n${t("Status: {status}", { status })}\n${health.detail}`;
-      row.setAttribute("aria-label", `${agent.name || t("Assistant")}. ${t("Status {status}", { status })}. ${health.detail}`);
+      row.title = agentRowHoverText(agent, status, health);
+      row.setAttribute("aria-label", agentRowAriaLabel(agent, status, health));
       const sharedBadge = agentScope(agent) === "mine" ? "" : `<span class="portal-agent-shared">${safe(agentScope(agent) === "public" ? t("public") : t("shared"))}</span>`;
       const unreadBadge = chatState?.unreadCount ? `<span class="portal-agent-unread">${chatState.unreadCount}</span>` : "";
       let runtimeBadge = "";
@@ -8196,13 +8261,19 @@ function renderAgentList() {
       const rowBadges = `${runtimeBadge}${unreadBadge}${sharedBadge}`;
       const statusLabel = t("Status: {status}", { status });
       const dotClass = `portal-agent-status-dot status-${safe(status)}${health.busy ? " is-pulsing" : ""}`;
+      // Two lines on every row, whatever it has to show: name and last use,
+      // then status, note and badges. The second line and the badge holder are
+      // always there, so a badge arriving never changes the row's height.
       row.innerHTML = `
         <div class="portal-agent-row-head">
           <span class="${dotClass}" title="${escapeHtmlAttr(statusLabel)}" aria-hidden="true"></span>
           <span class="portal-agent-name">${safe(agent.name)}</span>
-          <span class="portal-agent-status-label is-${safe(health.tone)}" aria-hidden="true">${safe(health.label)}</span>
+          <span class="portal-agent-row-time">${safe(formatAgentLastUsed(agentLastActivityMs(agent)))}</span>
         </div>
-        ${rowBadges ? `<div class="portal-agent-row-badges">${rowBadges}</div>` : ""}
+        <div class="portal-agent-row-sub">
+          <span class="portal-agent-row-summary"><span class="portal-agent-status-label is-${safe(health.tone)}" aria-hidden="true">${safe(health.label)}</span><span class="portal-agent-row-note">${safe(agentRowNote(agent, health))}</span></span>
+          <span class="portal-agent-row-badges">${rowBadges}</span>
+        </div>
       `;
       row.addEventListener("click", () => selectAgentById(agent.id));
       section.append(row);
@@ -8244,7 +8315,8 @@ function syncAgentRowUnreadBadge(agentId) {
   const unreadBadge = document.createElement("span");
   unreadBadge.className = "portal-agent-unread";
   unreadBadge.textContent = String(count);
-  badges.append(unreadBadge);
+  // Same order as a full render: running, unread, shared.
+  badges.insertBefore(unreadBadge, badges.querySelector(".portal-agent-shared"));
   return true;
 }
 
@@ -8272,8 +8344,8 @@ function syncAgentListStatus(agentIds = null) {
 
     TONES.forEach((tone) => row.classList.remove(tone));
     row.classList.add(`is-${health.tone}`);
-    row.title = `${agent.name || t("Assistant")}\n${t("Status: {status}", { status })}\n${health.detail}`;
-    row.setAttribute("aria-label", `${agent.name || t("Assistant")}. ${t("Status {status}", { status })}. ${health.detail}`);
+    setAgentRowHoverText(row, agentRowHoverText(agent, status, health));
+    row.setAttribute("aria-label", agentRowAriaLabel(agent, status, health));
 
     const dot = row.querySelector(".portal-agent-status-dot");
     if (dot) {
@@ -8285,8 +8357,27 @@ function syncAgentListStatus(agentIds = null) {
       label.className = `portal-agent-status-label is-${health.tone}`;
       label.textContent = health.label;
     }
+    const note = row.querySelector(".portal-agent-row-note");
+    if (note) note.textContent = agentRowNote(agent, health);
   }
   return true;
+}
+
+// Brings each row's "last used" corner up to date: the status poll carries the
+// time, and a label like "5m ago" ages on its own. Writes only where the text
+// changed, so a poll with nothing new touches nothing.
+function syncAgentListActivity() {
+  if (!dom.mineList) return;
+  const now = Date.now();
+  dom.mineList.querySelectorAll(".portal-agent-row[data-agent-id]").forEach((row) => {
+    const agent = (state.mineAgents || []).find((item) => item.id === row.dataset.agentId);
+    const time = row.querySelector(".portal-agent-row-time");
+    if (!agent || !time) return;
+    const label = formatAgentLastUsed(agentLastActivityMs(agent), now);
+    if (time.textContent === label) return;
+    time.textContent = label;
+    setAgentRowHoverText(row, agentRowHoverText(agent, agentRuntimeStatus(agent), agentHealth(agent)));
+  });
 }
 
 function syncAgentListSelection(previousAgentId = null, selectedAgentId = state.selectedAgentId) {
@@ -8771,6 +8862,7 @@ async function applyAgentStatusSnapshot(entries, { source = "poll" } = {}) {
       selectedCurrent = current;
     }
   }
+  syncAgentListActivity();
   // Most polls confirm what is already on screen; touching the DOM for those
   // is what made the sidebar flicker.
   if (!changed.length) return;

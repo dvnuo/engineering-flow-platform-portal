@@ -96,7 +96,8 @@ def test_agent_list_keeps_search_and_compact_hover_status():
     assert "agentHealth(agent)" in render_agent_list
     assert "row.title =" in render_agent_list
     assert "portal-agent-status-dot" in render_agent_list
-    # One short label next to the dot, not the old two-line health summary.
+    # One short status label (on the row's second line; see
+    # test_assistant_list_rows), not the old two-line health summary.
     assert "portal-agent-status-label" in render_agent_list
     assert "portal-agent-status-text" not in render_agent_list
     assert "portal-agent-health-line" not in render_agent_list

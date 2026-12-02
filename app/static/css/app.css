@@ -272,7 +272,7 @@ html[lang^="zh"] .portal-account-group-label { letter-spacing: 0; }
 .portal-filter-summary { min-height: 18px; color: var(--portal-text-muted); font-size: 11px; line-height: 1.35; }
 .portal-agent-list { overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
 .portal-agent-section { display: flex; flex-direction: column; gap: 8px; }
-.portal-agent-row { width: 100%; min-width: 0; max-width: 100%; min-height: 64px; padding: 12px 14px; border-radius: var(--portal-radius-md); border: 1px solid var(--portal-border); background: var(--portal-surface-muted); color: var(--portal-text); display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 8px; overflow: hidden; text-align: left; transition: background var(--portal-transition), border-color var(--portal-transition), transform var(--portal-transition), box-shadow var(--portal-transition); animation: portal-list-item-in 180ms ease-out both; }
+.portal-agent-row { width: 100%; min-width: 0; max-width: 100%; min-height: 64px; padding: 9px 14px; border-radius: var(--portal-radius-md); border: 1px solid var(--portal-border); background: var(--portal-surface-muted); color: var(--portal-text); display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 6px; overflow: hidden; text-align: left; transition: background var(--portal-transition), border-color var(--portal-transition), transform var(--portal-transition), box-shadow var(--portal-transition); animation: portal-list-item-in 180ms ease-out both; }
 .portal-agent-row:hover {
   background: var(--portal-surface-soft);
   border-color: var(--portal-border-strong);
@@ -283,14 +283,23 @@ html[lang^="zh"] .portal-account-group-label { letter-spacing: 0; }
 .portal-agent-row.is-warning { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--portal-warning), transparent 20%); }
 .portal-agent-row.is-success.is-active { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--portal-success), transparent 20%); }
 html[data-theme="dark"] .portal-agent-row.is-active { background: rgba(126,162,255,.18); border-color: rgba(126,162,255,.4); }
-.portal-agent-row-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; min-width: 0; }
-.portal-agent-status-label { flex: 0 0 auto; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; color: var(--portal-text-muted); }
+/* Every row is the same two lines: name and last use, then status, note and
+   badges. Both lines have a fixed height, so a row keeps its size whether or
+   not it has a description, an unread count or a badge. */
+.portal-agent-row-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; min-width: 0; height: 20px; line-height: 20px; }
+.portal-agent-row-time { font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--portal-text-muted); }
+/* Indented by the dot and its gap, so the second line starts under the name. */
+.portal-agent-row-sub { display: flex; align-items: center; gap: 8px; min-width: 0; height: 18px; padding-left: 16px; line-height: 18px; }
+.portal-agent-row-summary { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--portal-text-secondary); }
+.portal-agent-row-note:not(:empty)::before { content: "\00b7"; margin: 0 5px; color: var(--portal-text-muted); }
+.portal-agent-status-label { font-weight: 600; white-space: nowrap; color: var(--portal-text-muted); }
 .portal-agent-status-label.is-success { color: var(--portal-success); }
 .portal-agent-status-label.is-warning { color: color-mix(in srgb, var(--portal-warning), var(--portal-text) 30%); }
 .portal-agent-status-label.is-error { color: var(--portal-danger); }
 .portal-agent-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.portal-agent-shared { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; padding: 2px 8px; border: 1px solid var(--portal-border); border-radius: 999px; color: var(--portal-text-muted); }
-.portal-agent-row-badges { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; max-width: 100%; }
+.portal-agent-shared { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 14px; padding: 1px 8px; border: 1px solid var(--portal-border); border-radius: 999px; color: var(--portal-text-muted); }
+.portal-agent-row-badges { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 60%; }
+.portal-agent-row-badges:empty { display: none; }
 .portal-agent-status-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 999px; background: #64748b; }
 .portal-agent-status-dot.status-running { background: var(--portal-success); }
 .portal-agent-status-dot.status-creating,
@@ -310,7 +319,7 @@ html[data-theme="dark"] .portal-agent-row.is-active { background: rgba(126,162,2
   50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--portal-warning), transparent 70%); opacity: .55; }
 }
 .portal-agent-unread { min-width: 18px; max-width: 100%; height: 18px; border-radius: 999px; background: var(--portal-accent); color: #fff; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; padding: 0 6px; }
-.portal-agent-chat-badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; border: 1px solid var(--portal-border); border-radius: 999px; padding: 1px 6px; color: var(--portal-text-muted); }
+.portal-agent-chat-badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; line-height: 14px; text-transform: uppercase; letter-spacing: .06em; border: 1px solid var(--portal-border); border-radius: 999px; padding: 1px 6px; color: var(--portal-text-muted); }
 .portal-agent-chat-badge.is-running { border-color: color-mix(in srgb, var(--portal-accent), var(--portal-border) 45%); color: var(--portal-accent); }
 .portal-agent-chat-badge.is-completed { border-color: color-mix(in srgb, var(--portal-success), var(--portal-border) 45%); color: var(--portal-success); }
 .portal-agent-chat-badge.is-error { border-color: color-mix(in srgb, var(--portal-danger), var(--portal-border) 45%); color: var(--portal-danger); }

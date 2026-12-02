@@ -108,6 +108,9 @@ class AgentStatusResponse(BaseModel):
     # what to do when it fails. Raw `status`/`last_error` stay untouched so
     # existing consumers are unaffected.
     startup: Optional[dict] = None
+    # When the assistant was last used (UTC, no zone), so the sidebar's
+    # "last used" follows the status poll instead of waiting for a reload.
+    last_activity_at: Optional[datetime] = None
 
 
 class AgentResourceAmounts(BaseModel):
@@ -238,6 +241,9 @@ class AgentResponse(BaseModel):
     disk_size_gi: int
     description: Optional[str] = None
     last_error: Optional[str] = None
+    # Last use through the Portal (chat, files, a start); UTC without a zone,
+    # like created_at. None until the assistant has been used.
+    last_activity_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
 
