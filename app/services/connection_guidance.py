@@ -112,9 +112,8 @@ CONNECTION_GUIDANCE: dict[str, dict[str, Any]] = {
         "title": N_("Connect HEET"),
         "summary": N_("Lets the assistant look up engineering metrics in HEET: applications, changes and releases, pipelines, people and code contributions. Read-only."),
         "steps": [
-            N_("Enter the address of the HEET API, for example https://api.heet.example.com."),
             N_("Paste your HEET token exactly as HEET issued it, with nothing in front of it."),
-            N_("Optionally give the name the assistant should present to HEET; blank means efp."),
+            N_("Press Test: it reads HEET with the token and tells you when the token expires."),
         ],
         "help_url": None,
         "help_label": None,

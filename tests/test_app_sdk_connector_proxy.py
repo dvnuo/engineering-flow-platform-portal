@@ -48,9 +48,16 @@ CONFIGS = {
     "jenkins": instances("jenkins", {"name": "ci", "url": "https://jenkins.example.test", "username": "svc", "token": TOKEN}),
     "nexus": instances("nexus", {"name": "repo", "url": "https://nexus.example.test", "username": "svc", "password": PASSWORD}),
     "splunk": instances("splunk", {"name": "prod", "url": "https://splunk.example.test:8089", "token": TOKEN}),
-    "heet": instances("heet", {"name": "main", "url": "https://api.heet.example.test/", "token": TOKEN, "application_name": "release-desk"}),
+    # HEET has no rows: one service, at the address of the deployment.
+    "heet": {"heet": {"enabled": True, "token": TOKEN}},
 }
 JIRA = CONFIGS["jira"]
+
+
+@pytest.fixture(autouse=True)
+def _heet_address(monkeypatch):
+    """HEET's address is the deployment's HEET_BASE_URL, not a connector row's."""
+    monkeypatch.setattr(connector_proxy.connector_http, "heet_base_url", lambda: BASE_URLS["heet"])
 
 
 class Upstream:
@@ -195,10 +202,9 @@ def test_the_type_is_read_without_regard_to_case():
         ("splunk", instances("splunk", {"url": "https://splunk.example.test:8089"})),  # Splunk has no anonymous mode
         ("splunk", instances("splunk", {"url": "https://splunk.example.test:8089", "username": "svc"})),
         ("splunk", instances("splunk", {"url": "https://splunk.example.test:99999", "token": TOKEN})),
-        ("heet", {"heet": {"enabled": False, "instances": [{"url": "https://api.heet.example.test", "token": TOKEN}]}}),
-        ("heet", instances("heet")),
-        ("heet", instances("heet", {"name": "main", "token": TOKEN})),  # no address
-        ("heet", instances("heet", {"name": "main", "url": "https://api.heet.example.test", "token": TOKEN, "enabled": False})),
+        ("heet", {"heet": {"enabled": False, "token": TOKEN}}),
+        ("heet", {"heet": {"enabled": True}}),  # HEET has no anonymous mode
+        ("heet", {"heet": {"enabled": True, "token": "  "}}),
     ],
 )
 def test_a_connector_that_lacks_what_the_call_needs_is_not_configured(kind, config):
@@ -242,9 +248,8 @@ def test_a_connector_that_lacks_what_the_call_needs_is_not_configured(kind, conf
         ("splunk", instances("splunk", {"url": BASE_URLS["splunk"], "token": TOKEN}), f"Bearer {TOKEN}"),
         ("splunk", instances("splunk", {"url": BASE_URLS["splunk"], "username": "svc", "password": PASSWORD}), basic("svc", PASSWORD)),
         ("splunk", instances("splunk", {"url": BASE_URLS["splunk"], "username": "svc", "password": PASSWORD, "token": TOKEN}), f"Bearer {TOKEN}"),
-        # HEET: the token as it is, with no scheme word; nothing at all without one.
-        ("heet", instances("heet", {"url": BASE_URLS["heet"], "token": TOKEN}), TOKEN),
-        ("heet", instances("heet", {"url": BASE_URLS["heet"]}), None),
+        # HEET: the token as it is, with no scheme word.
+        ("heet", CONFIGS["heet"], TOKEN),
     ],
 )
 def test_each_connector_signs_the_request_the_way_its_test_button_does(kind, config, expected):
@@ -302,7 +307,7 @@ def test_jira_uses_the_first_row_that_is_on_and_complete():
     assert connector_proxy.describe(config, "jira")["base_url"] == "https://jira-main.example.test"
 
 
-@pytest.mark.parametrize("kind", ["jenkins", "nexus", "splunk", "heet"])
+@pytest.mark.parametrize("kind", ["jenkins", "nexus", "splunk"])
 def test_named_instance_connectors_use_the_default_instance(kind):
     rows = (
         {"name": "first", "url": "https://first.example.test", "token": "tok-first-000000000", "username": "a"},
@@ -322,7 +327,7 @@ def test_named_instance_connectors_use_the_default_instance(kind):
     assert upstream.last.url.host == "second.example.test"
 
 
-@pytest.mark.parametrize("kind", ["jenkins", "nexus", "splunk", "heet"])
+@pytest.mark.parametrize("kind", ["jenkins", "nexus", "splunk"])
 @pytest.mark.parametrize("section", [{}, {"default_instance": "only"}, {"default_instance": "gone"}])
 def test_a_row_the_owner_switched_off_is_never_called(kind, section):
     # The section is on and its one row (or every row) is off: the Test button
@@ -1345,60 +1350,65 @@ def test_an_injected_client_is_left_open():
 # ---------------------------------------------------------------- heet
 
 
-def heet(**row) -> dict:
-    return instances("heet", {"name": "main", "url": BASE_URLS["heet"], **row})
-
-
 def test_heet_is_signed_with_the_bare_token_and_names_the_caller():
     # What the connector's Test button and the heet CLI send: the token with
     # no scheme word in front of it, and the application name beside it.
     upstream = Upstream()
 
-    send(upstream, config=heet(token=TOKEN, application_name="release-desk"), connector_type="heet", path="/people/v2", query={"level2": "Payments"})
+    send(upstream, config=CONFIGS["heet"], connector_type="heet", path="/people/v2", query={"level2": "Payments"})
 
     request = upstream.last
     assert str(request.url) == "https://api.heet.example.test/people/v2?level2=Payments"
     assert request.headers["authorization"] == TOKEN
-    assert request.headers["application-name"] == "release-desk"
-
-    # No name on the row: the one the CLI and Test fall back to.
-    send(upstream, config=heet(token=TOKEN), connector_type="heet", path="/update-status")
-    assert upstream.last.headers["application-name"] == "efp"
+    assert request.headers["application-name"] == "efp"
+    assert connector_proxy.describe(CONFIGS["heet"], "heet")["base_url"] == "https://api.heet.example.test"
 
 
 def test_heet_signs_the_way_its_test_button_does():
-    from app.schemas.runtime_profile import HEET_DEFAULT_APPLICATION_NAME
+    from app.schemas.runtime_profile import HEET_APPLICATION_NAME
     from app.services.runtime_profile_test_service import RuntimeProfileTestService
 
     seen = []
 
     async def probe(self, *, method, url, headers, timeout, json_payload=None, client_kwargs=None):
-        seen.append(headers)
+        seen.append((url, headers))
         return True, "ok", {}
 
-    for row in ({"token": TOKEN, "application_name": "release-desk"}, {"token": TOKEN}, {}):
-        config = heet(**row)
-        original = RuntimeProfileTestService._http_request
-        RuntimeProfileTestService._http_request = probe
-        try:
-            asyncio.run(RuntimeProfileTestService().run_test("heet", config))
-        finally:
-            RuntimeProfileTestService._http_request = original
-        upstream = Upstream()
-        send(upstream, config=config, connector_type="heet", path="/update-status")
-        tested, proxied = seen[-1], upstream.last.headers
-        assert proxied.get("authorization") == tested.get("Authorization")
-        assert proxied["application-name"] == tested["application-name"]
-    assert HEET_DEFAULT_APPLICATION_NAME == "efp"
+    original = RuntimeProfileTestService._http_request
+    RuntimeProfileTestService._http_request = probe
+    try:
+        asyncio.run(RuntimeProfileTestService().run_test("heet", CONFIGS["heet"]))
+    finally:
+        RuntimeProfileTestService._http_request = original
+    upstream = Upstream()
+    send(upstream, config=CONFIGS["heet"], connector_type="heet", path="/update-status")
+    (tested_url, tested), proxied = seen[-1], upstream.last.headers
+    assert str(upstream.last.url) == tested_url
+    assert proxied["authorization"] == tested["Authorization"]
+    assert proxied["application-name"] == tested["application-name"]
+    assert HEET_APPLICATION_NAME == "efp"
 
 
-def test_heet_takes_no_username_and_password():
-    # HEET knows no such sign-in; a row that has only those goes unsigned.
+def test_heet_is_not_configured_where_the_portal_was_not_told_its_address(monkeypatch):
+    monkeypatch.setattr(connector_proxy.connector_http, "heet_base_url", lambda: "")
     upstream = Upstream()
 
-    send(upstream, config=heet(username="svc", password=PASSWORD), connector_type="heet", path="/update-status")
+    error = refused(upstream, config=CONFIGS["heet"], connector_type="heet", path="/update-status")
 
-    assert "authorization" not in upstream.last.headers
+    assert (error.code, error.status) == ("connector_not_configured", 424)
+    assert upstream.requests == []
+    assert connector_proxy.describe(CONFIGS["heet"], "heet") is None
+
+
+def test_heet_reads_no_address_from_the_owners_section():
+    # An address or rows left in the section are not where the token is sent.
+    config = {"heet": {"enabled": True, "token": TOKEN, "url": "https://elsewhere.example.test", "instances": [{"url": "https://rows.example.test", "token": "tok-row-0000000000"}]}}
+    upstream = Upstream()
+
+    send(upstream, config=config, connector_type="heet", path="/update-status")
+
+    assert upstream.last.url.host == "api.heet.example.test"
+    assert upstream.last.headers["authorization"] == TOKEN
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
@@ -1415,16 +1425,16 @@ def test_heet_is_read_only_whatever_the_owner_allows(method):
     assert connector_proxy.READ_ONLY == frozenset({"heet"})
 
 
-def test_the_application_name_is_the_owners_and_is_not_blanked_from_answers():
+def test_the_application_name_is_the_portals_and_is_not_blanked_from_answers():
     # The caller cannot name itself to HEET, and the name is no secret: a
     # response that holds the same word comes back whole, while the token an
     # upstream echoes does not.
-    name = "release-desk"
+    name = "efp"
     upstream = Upstream(lambda request: httpx.Response(200, json={"application": name, "echo": TOKEN}))
 
     result = send(
         upstream,
-        config=heet(token=TOKEN, application_name=name),
+        config=CONFIGS["heet"],
         connector_type="heet",
         path="/update-status",
         headers={"application-name": "someone-else", "Application-Name": "another", "X-Custom": "1"},

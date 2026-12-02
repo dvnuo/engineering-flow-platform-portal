@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 from typing import Any
 
+from app.config import get_settings
 from app.services.proxy_plan import KIND_NONE, KIND_PROXY, ProxyChoice, ProxyPlan, build_proxy_plan, hostname_of
 from app.services.tls_trust import trust_context
 
@@ -41,6 +42,15 @@ def client_kwargs(choice: ProxyChoice, plan: ProxyPlan) -> dict:
     if choice.kind == KIND_NONE and plan.configured:
         return {"trust_env": False, "verify": trust_context()}
     return {"verify": trust_context()}
+
+
+def heet_base_url() -> str:
+    """Where HEET is: the deployment's HEET_BASE_URL, without a trailing slash.
+
+    HEET is one service, so no connector row names its address; "" means this
+    Portal was not told it, and then neither Test nor an app can read HEET.
+    """
+    return str(get_settings().heet_base_url or "").strip().rstrip("/")
 
 
 def basic_auth_header(username: str, secret: str) -> dict:

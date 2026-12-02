@@ -62,8 +62,8 @@ from app.web import (
     _settings_view_payload,
 )
 
-SECTIONS = ("nexus", "splunk", "pgsql", "heet")
-LABELS = {"nexus": "Nexus", "splunk": "Splunk", "pgsql": "PostgreSQL", "heet": "HEET"}
+SECTIONS = ("nexus", "splunk", "pgsql")
+LABELS = {"nexus": "Nexus", "splunk": "Splunk", "pgsql": "PostgreSQL"}
 
 # The canonical shapes the runtimes' CLIs read, one instance each.
 CANONICAL = {
@@ -110,19 +110,6 @@ CANONICAL = {
             }
         ],
     },
-    "heet": {
-        "enabled": True,
-        "default_instance": "main",
-        "instances": [
-            {
-                "name": "main",
-                "url": "https://api.heet.example.test",
-                "token": "heet-token",
-                "application_name": "efp-portal",
-                "enabled": True,
-            }
-        ],
-    },
 }
 PGSQL_SHARED = ("access", "sslmode", "statement_timeout_seconds", "max_rows")
 
@@ -145,12 +132,7 @@ def test_the_sections_are_portal_managed_with_the_jenkins_field_tree():
         assert section in ALLOWED_RUNTIME_PROFILE_SECTIONS
         assert section in PORTAL_RUNTIME_PROFILE_SECTIONS
         assert {"enabled", "instances", "default_instance"} <= set(PORTAL_MANAGED_FIELD_TREE[section])
-    assert (
-        PORTAL_MANAGED_FIELD_TREE["nexus"]
-        == PORTAL_MANAGED_FIELD_TREE["splunk"]
-        == PORTAL_MANAGED_FIELD_TREE["heet"]
-        == {"enabled": True, "instances": True, "default_instance": True}
-    )
+    assert PORTAL_MANAGED_FIELD_TREE["nexus"] == PORTAL_MANAGED_FIELD_TREE["splunk"] == {"enabled": True, "instances": True, "default_instance": True}
     # PostgreSQL also carries what every instance shares; the tree is what the
     # runtime receives, so a key missing here never reaches the pgsql CLI.
     assert PORTAL_MANAGED_FIELD_TREE["pgsql"] == {
@@ -400,10 +382,8 @@ def test_instances_key_is_kept_only_when_it_was_sent():
 def test_public_response_never_leaks_instance_secrets():
     redacted = redact_runtime_profile_config_for_public_response({s: _copy(CANONICAL[s]) for s in SECTIONS})
     dumped = json.dumps(redacted)
-    for secret in ("nexus-pass", "splunk-token", "pg-pass", "heet-token"):
+    for secret in ("nexus-pass", "splunk-token", "pg-pass"):
         assert secret not in dumped
-    heet = redacted["heet"]["instances"][0]
-    assert heet["token_present"] is True and heet["application_name"] == "efp-portal"
 
     nexus = redacted["nexus"]["instances"][0]
     assert nexus["password_present"] is True and nexus["token_present"] is False
@@ -425,10 +405,8 @@ def test_instance_secrets_are_encrypted_in_the_profile_secret(monkeypatch):
 
     encrypted = encrypt_sensitive_fields(config)
     dumped = json.dumps(encrypted)
-    for secret in ("nexus-pass", "splunk-token", "pg-pass", "heet-token"):
+    for secret in ("nexus-pass", "splunk-token", "pg-pass"):
         assert secret not in dumped
-    assert encrypted["heet"]["instances"][0]["token"].startswith(ENC_PREFIX)
-    assert encrypted["heet"]["instances"][0]["application_name"] == "efp-portal"
     assert encrypted["nexus"]["instances"][0]["password"].startswith(ENC_PREFIX)
     assert encrypted["splunk"]["instances"][0]["token"].startswith(ENC_PREFIX)
     assert encrypted["pgsql"]["instances"][0]["password"].startswith(ENC_PREFIX)
@@ -504,25 +482,7 @@ def _pgsql_form(**overrides):
     return form
 
 
-def _heet_form(**overrides):
-    form = {
-        "__touch_heet": "1",
-        "heet_enabled": "on",
-        "heet_default_instance": "main",
-        "heet_instance_count": "1",
-        "heet_instances_0_enabled": "1",
-        "heet_instances_0_original_name": "",
-        "heet_instances_0_original_url": "",
-        "heet_instances_0_name": "main",
-        "heet_instances_0_url": "https://api.heet.example.test/",
-        "heet_instances_0_token": "heet-token",
-        "heet_instances_0_application_name": "efp-portal",
-    }
-    form.update(overrides)
-    return form
-
-
-FORMS = {"nexus": _nexus_form, "splunk": _splunk_form, "pgsql": _pgsql_form, "heet": _heet_form}
+FORMS = {"nexus": _nexus_form, "splunk": _splunk_form, "pgsql": _pgsql_form}
 
 
 def test_settings_form_builds_the_nexus_section_from_the_indexed_fields():
@@ -540,7 +500,7 @@ def test_settings_form_builds_the_nexus_section_from_the_indexed_fields():
     }
 
 
-@pytest.mark.parametrize("section", ("splunk", "pgsql", "heet"))
+@pytest.mark.parametrize("section", ("splunk", "pgsql"))
 def test_settings_form_builds_the_canonical_section(section):
     merged, error = _settings_merge_payload({}, FORMS[section]())
 
@@ -834,7 +794,7 @@ def test_the_test_routes_know_every_section():
     assert {"jenkins", "nexus", "splunk", "pgsql", "heet"} <= _MANAGED_TEST_TARGETS
 
 
-@pytest.mark.parametrize("target", ["jenkins", "nexus", "splunk", "pgsql", "heet"])
+@pytest.mark.parametrize("target", ["jenkins", "nexus", "splunk", "pgsql"])
 def test_the_connector_test_route_runs_the_target_against_the_submitted_form(monkeypatch, target):
     client, db, agent, cleanup = _build_client(monkeypatch)
     try:
@@ -904,8 +864,8 @@ def test_cli_instructions_teach_each_troubleshooting_cli_verbatim():
         "(or `heet api tags --json`), read its parameters with `heet api describe <operation> --json`, then call it with "
         "`heet api get <path> --query key=value --json`; never guess a path or a parameter, narrow large results with the "
         "endpoint's own filters, and pass `--output <file>` to keep a whole response that `--limit` cuts. "
-        "For every nexus, splunk, pgsql, and heet command add --json and use --instance when "
-        "several instances are configured. "
+        "For every nexus, splunk, pgsql, and heet command add --json; for nexus, splunk, and pgsql use --instance when "
+        "several instances are configured (heet has no instances). "
     )
     assert expected in text
     # Placed after the AWS guidance and before the generic write-safety rule.
@@ -970,7 +930,7 @@ def test_default_config_covers_the_sections():
 
 def test_default_connections_form_offers_the_sections_and_reads_them_back():
     html = _default_connections_html(seed={s: _copy(CANONICAL[s]) for s in SECTIONS})
-    for section, heading in (("nexus", "Nexus Repository"), ("splunk", "Splunk"), ("pgsql", "PostgreSQL"), ("heet", "HEET")):
+    for section, heading in (("nexus", "Nexus Repository"), ("splunk", "Splunk"), ("pgsql", "PostgreSQL")):
         assert f"<h6>{heading}</h6>" in html, section
         assert f'data-instance-container="{section}"' in html
         assert f'name="{section}_instance_count" value="1"' in html
@@ -978,7 +938,6 @@ def test_default_connections_form_offers_the_sections_and_reads_them_back():
         assert f'name="{section}_enabled" checked' in html
     assert 'value="orders-uat.example.test"' in html
     assert 'value="app_prod"' in html
-    assert 'value="efp-portal"' in html
     assert '<option value="require" selected>require</option>' in html
 
     config = _seed_config_from_form(
@@ -1004,13 +963,6 @@ def test_default_connections_form_offers_the_sections_and_reads_them_back():
                 ("splunk_instances_0_token", "shared-token"),
                 ("splunk_instances_0_max_results", "500"),
                 ("nexus_instance_count", "0"),
-                ("heet_enabled", "on"),
-                ("heet_instance_count", "1"),
-                ("heet_instances_0_enabled", "1"),
-                ("heet_instances_0_name", "main"),
-                ("heet_instances_0_url", "https://api.heet.example.test"),
-                ("heet_instances_0_token", "shared-heet-token"),
-                ("heet_instances_0_application_name", "efp-portal"),
             ]
         )
     )
@@ -1036,19 +988,6 @@ def test_default_connections_form_offers_the_sections_and_reads_them_back():
     assert config["splunk"]["enabled"] is False
     assert config["splunk"]["instances"][0]["token"] == "shared-token"
     assert "nexus" not in config
-    # A shared HEET token and the name the assistants give themselves.
-    assert sanitize_runtime_profile_config_dict(config)["heet"] == {
-        "enabled": True,
-        "instances": [
-            {
-                "name": "main",
-                "url": "https://api.heet.example.test",
-                "token": "shared-heet-token",
-                "application_name": "efp-portal",
-                "enabled": True,
-            }
-        ],
-    }
     # The seed becomes a member's first profile through the sanitizer, which
     # turns the typed numbers into the runtime's int shape.
     sanitized = sanitize_runtime_profile_config_dict(config)
@@ -1262,15 +1201,12 @@ def test_tooltips_cover_the_new_inputs_and_beat_the_generic_instance_hints():
     selectors = [entry[1] for entry in entries]
     for section in ("jenkins", *SECTIONS):
         assert f'[data-test-target="{section}"]' in selectors, section
-    # The sign-in field each section explains ahead of the generic hint: a
-    # username, except HEET, which signs in with a token alone.
-    scoped_field = {section: "username" for section in SECTIONS} | {"heet": "token"}
     for section in SECTIONS:
         for selector in (
             f'input[name="{section}_enabled"]',
             f'input[name="{section}_default_instance"]',
             f'[data-action="add-instance"][data-group="{section}"]',
-            f'[data-instance-item="{section}"] [data-field="{scoped_field[section]}"]',
+            f'[data-instance-item="{section}"] [data-field="username"]',
         ):
             assert selector in selectors, selector
     for selector in (
@@ -1294,10 +1230,8 @@ def test_tooltips_cover_the_new_inputs_and_beat_the_generic_instance_hints():
     generic_username = selectors.index('[data-instance-item] [data-field="username"]')
     generic_name = selectors.index('[data-instance-item] [data-field="name"]')
     generic_password = selectors.index('[data-instance-item] [data-field="password"]')
-    generic = {"username": generic_username, "token": selectors.index('[data-instance-item] [data-field="token"]')}
     for section in SECTIONS:
-        field = scoped_field[section]
-        assert selectors.index(f'[data-instance-item="{section}"] [data-field="{field}"]') < generic[field], section
+        assert selectors.index(f'[data-instance-item="{section}"] [data-field="username"]') < generic_username, section
     assert selectors.index('[data-instance-item="pgsql"] [data-field="password"]') < generic_password
     scoped_name = next(i for i, selector in enumerate(selectors) if '[data-instance-item="pgsql"] [data-field="name"]' in selector)
     assert scoped_name < generic_name
@@ -1378,75 +1312,3 @@ def test_end_to_end_connector_save_round_trips_the_shared_settings(monkeypatch):
         assert json.loads(rp.config_json)["pgsql"]["access"] == "read_only"
     finally:
         cleanup()
-
-
-# --------------------------------------------------------------------------
-# heet: a token and the name the assistant gives itself
-# --------------------------------------------------------------------------
-
-
-def test_a_heet_row_keeps_its_token_and_application_name_and_no_other_sign_in():
-    sanitized = sanitize_runtime_profile_config_dict(
-        {
-            "heet": {
-                "enabled": "on",
-                "default_instance": " main ",
-                "instances": [
-                    {
-                        "name": " main ",
-                        "base_url": "https://api.heet.example.test/",
-                        "token": " heet-token ",
-                        "application_name": " release-desk ",
-                        # HEET signs in with a token alone.
-                        "username": "someone",
-                        "password": "never-used",
-                    }
-                ],
-            }
-        }
-    )
-    assert sanitized["heet"] == {
-        "enabled": True,
-        "default_instance": "main",
-        "instances": [
-            {"name": "main", "url": "https://api.heet.example.test", "token": "heet-token", "application_name": "release-desk"}
-        ],
-    }
-
-
-@pytest.mark.parametrize("value", ["two words", "efp\r\nX-Injected: 1", "-leading", "x" * 65, "名字", "", None])
-def test_a_heet_application_name_that_is_not_one_word_is_dropped(value):
-    section = {"enabled": True, "instances": [{"name": "main", "url": "https://h", "application_name": value}]}
-    row = sanitize_runtime_profile_config_dict({"heet": section})["heet"]["instances"][0]
-    assert "application_name" not in row
-
-
-@pytest.mark.parametrize("value", ["efp", "release-desk", "team_a.metrics", "A1"])
-def test_a_heet_application_name_of_one_word_is_kept(value):
-    section = {"enabled": True, "instances": [{"name": "main", "url": "https://h", "application_name": value}]}
-    assert sanitize_runtime_profile_config_dict({"heet": section})["heet"]["instances"][0]["application_name"] == value
-
-
-def test_settings_form_rejects_a_heet_application_name_it_would_drop():
-    merged, error = _settings_merge_payload({}, _heet_form(heet_instances_0_application_name="release desk"))
-    assert error is not None and "HEET instance main needs an application name" in error
-    assert "heet" not in merged
-
-    merged, error = _settings_merge_payload({}, _heet_form(heet_instances_0_application_name=""))
-    assert error is None
-    assert "application_name" not in merged["heet"]["instances"][0]
-
-
-def test_heet_connector_is_listed_with_its_test_and_follows_the_proxy_assignments():
-    from app.schemas.runtime_profile import PROXY_ASSIGNABLE_CONNECTORS
-    from app.services.connector_registry import STATE_CONNECTED, STATE_NOT_SET_UP, STATE_OFF, get_connector_spec
-
-    spec = get_connector_spec("heet")
-    assert spec.label == "HEET" and spec.is_settings
-    assert spec.config_sections == spec.form_sections == spec.managed_sections == ("heet",)
-    assert spec.test_targets == ("heet",)
-    assert spec.panel_template == "partials/connectors/heet.html"
-    assert "heet" in PROXY_ASSIGNABLE_CONNECTORS and spec.proxy_choice == "selectable"
-    assert spec.state_of({}) == STATE_NOT_SET_UP
-    assert spec.state_of({"heet": _copy(CANONICAL["heet"])}) == STATE_CONNECTED
-    assert spec.state_of({"heet": {**_copy(CANONICAL["heet"]), "enabled": False}}) == STATE_OFF

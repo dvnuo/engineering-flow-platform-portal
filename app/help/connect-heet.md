@@ -14,17 +14,11 @@ It reads; it never creates or changes anything in HEET.
 
 ## What to enter
 
-- **API URL** is the address of the HEET API, the part before a path such as
-  `/people/v2`.
-- **HEET token** is your own HEET token. Paste it exactly as HEET issued it,
-  with nothing in front of it. The assistant can see what your token can
-  see, and nothing more.
-- **Application name** is the name the assistant gives itself to HEET on
-  every request. Leave it blank for `efp` unless HEET's owners gave you
-  another name to use.
-- **Name** is how the assistant addresses this instance with `--instance`.
-  With several instances, the **default instance** is the one used when a
-  request does not name one.
+Only one thing: **HEET token**, your own HEET token. Paste it exactly as
+HEET issued it, with nothing in front of it. The assistant can see what your
+token can see, and nothing more.
+
+There is one HEET, so there is no address to enter and nothing to name.
 
 **Test** reads HEET's data update status with your token and tells you when
 the token expires.

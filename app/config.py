@@ -56,6 +56,13 @@ class Settings(BaseSettings):
     )
     ai_platform_tracking_prefix: str = Field(default="EFP", validation_alias="AI_PLATFORM_TRACKING_PREFIX")
 
+    # HEET, the engineering metrics service, is one service at one address,
+    # so the address is the deployment's and a member's HEET connector holds
+    # a token only. The Portal reads it for the connector's Test button and
+    # for apps that call HEET; assistants do not, the heet CLI carries the
+    # address itself. The part before paths such as /people/v2.
+    heet_base_url: str = Field(default="", validation_alias="HEET_BASE_URL")
+
     bootstrap_admin_username: str = Field(default="admin", validation_alias="BOOTSTRAP_ADMIN_USERNAME")
     bootstrap_admin_password: str = Field(default="", validation_alias="BOOTSTRAP_ADMIN_PASSWORD")
     portal_user_allowlist: str = Field(

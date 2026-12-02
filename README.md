@@ -149,6 +149,7 @@ The configured bootstrap administrator is created when missing and automatically
 | `AI_PLATFORM_IB2B_URI` | Centrally managed iB2B token exchange path | (empty) |
 | `AI_PLATFORM_TRUST_TOKEN_HEADER` | Header used to send the exchanged trust token | `X-XXXX-E2E-Trust-Token` |
 | `AI_PLATFORM_TRACKING_PREFIX` | Prefix for AI Platform correlation/session IDs | `EFP` |
+| `HEET_BASE_URL` | Address of the HEET API (the part before paths such as `/people/v2`), read by the HEET connector's Test button and by apps that call HEET; members enter a token only | (empty) |
 | `K8S_ENABLED` | Enable Kubernetes integration | `false` |
 | `K8S_INCLUSTER` | Use in-cluster config | `true` |
 | `K8S_KUBECONFIG` | Path to kubeconfig | `/etc/rancher/k3s/k3s.yaml` |

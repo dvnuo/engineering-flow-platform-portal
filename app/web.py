@@ -67,13 +67,13 @@ from app.schemas.runtime_profile import (
     PORT_MIN,
     SPLUNK_MAX_RESULTS_MAX,
     SPLUNK_MAX_RESULTS_MIN,
-    sanitize_runtime_profile_heet_application_name,
     TROUBLESHOOTING_INSTANCE_SECTIONS,
     normalize_aws_account_id,
     normalize_eks_private_endpoint,
     normalize_jenkins_section_instances,
     parse_runtime_profile_config_json,
     sanitize_runtime_profile_bounded_int,
+    sanitize_runtime_profile_heet,
     sanitize_runtime_profile_pgsql_access,
     sanitize_runtime_profile_pgsql_shared,
     PROXY_ASSIGNMENT_NONE,
@@ -1026,6 +1026,7 @@ def _settings_view_payload(raw_config_data: dict, effective_config_data: dict | 
     # pre-fill instead of silently dropping the user's saved credentials.
     jenkins_instances = normalize_jenkins_section_instances(jenkins)
     raw_github = raw_config.get("github") if isinstance(raw_config.get("github"), dict) else {}
+    raw_heet = sanitize_runtime_profile_heet(raw_config.get("heet"))
     raw_aws = raw_config.get("aws") if isinstance(raw_config.get("aws"), dict) else {}
     raw_jenkins = raw_config.get("jenkins") if isinstance(raw_config.get("jenkins"), dict) else {}
     # nexus / splunk / pgsql: the section and its instance rows, exposed
@@ -1066,6 +1067,8 @@ def _settings_view_payload(raw_config_data: dict, effective_config_data: dict | 
         "jenkins_instances": jenkins_instances,
         "github": effective_config.get("github") if isinstance(effective_config.get("github"), dict) else {},
         "raw_github": raw_github,
+        "heet": effective_config.get("heet") if isinstance(effective_config.get("heet"), dict) else {},
+        "raw_heet": raw_heet,
         **_image_analysis_view(image_analysis),
         "mobile": mobile,
         "raw_mobile": raw_mobile,
@@ -1337,21 +1340,16 @@ TROUBLESHOOTING_INSTANCE_FIELDS = {
     # section's shared settings (PGSQL_SETTINGS_OPTIONS) and the Proxy
     # connector's assignment cover every instance.
     "pgsql": ["enabled", "name", "host", "port", "database", "username", "password"],
-    # HEET signs in with a token alone; the application name is what the
-    # assistant calls itself to HEET.
-    "heet": ["enabled", "name", "url", "token", "application_name"],
 }
 TROUBLESHOOTING_SECTION_LABELS = {
     "nexus": "Nexus",
     "splunk": "Splunk",
     "pgsql": "PostgreSQL",
-    "heet": "HEET",
 }
 TROUBLESHOOTING_REQUIRED_INSTANCE_FIELDS = {
     "nexus": ("url",),
     "splunk": ("url",),
     "pgsql": ("host", "database", "username"),
-    "heet": ("url",),
 }
 TROUBLESHOOTING_INSTANCE_SECRET_FIELDS = frozenset({"password", "token"})
 
@@ -1367,7 +1365,6 @@ TROUBLESHOOTING_CARD_ROWS = {
         ["default_earliest", "max_results"], ["app", "owner"],
     ],
     "pgsql": [["name", "host"], ["port", "database"], ["username", "password"]],
-    "heet": [["name", "url"], ["token", "application_name"]],
 }
 TROUBLESHOOTING_CARD_FIELD_SPECS = {
     "password": {"type": "password"},
@@ -1419,12 +1416,6 @@ TROUBLESHOOTING_CARD_PLACEHOLDERS = {
         "max_results": N_("Max results (1-10000)"),
         "app": N_("App the saved searches live in, e.g. search"),
         "owner": N_("Namespace owner; blank means any"),
-    },
-    "heet": {
-        "name": N_("Name"),
-        "url": N_("API URL (e.g. https://api.heet.example.com)"),
-        "token": N_("HEET token"),
-        "application_name": N_("Application name; blank means efp"),
     },
     "pgsql": {
         "name": N_("Name"),
@@ -1744,6 +1735,11 @@ def _seed_config_from_form(form, errors: Optional[list[str]] = None) -> dict:
     put(github, "api_token", "github_api_token")
     if flag("github_enabled") or github:
         seed["github"] = {"enabled": flag("github_enabled"), **github}
+
+    heet: dict = {}
+    put(heet, "token", "heet_token")
+    if flag("heet_enabled") or heet:
+        seed["heet"] = {"enabled": flag("heet_enabled"), **heet}
 
     jenkins_instances = _seed_parse_instances(
         form, "jenkins", ["enabled", "name", "url", "username", "password", "token"]
@@ -2101,13 +2097,6 @@ def _settings_parse_troubleshooting_instances(
             port_text = str(row.get("port") or "").strip()
             if port_text and sanitize_runtime_profile_bounded_int(port_text, PORT_MIN, PORT_MAX) is None:
                 return [], f"{label} instance {name} needs a port between {PORT_MIN} and {PORT_MAX}."
-        if section == "heet":
-            application_name = str(row.get("application_name") or "").strip()
-            if application_name and not sanitize_runtime_profile_heet_application_name(application_name):
-                return [], (
-                    f"{label} instance {name} needs an application name of letters, digits, dots, dashes "
-                    "and underscores (at most 64), or none."
-                )
         if section == "splunk":
             max_results_text = str(row.get("max_results") or "").strip()
             if max_results_text and (
@@ -2525,6 +2514,21 @@ def _settings_merge_payload(config_payload: dict, form, db: Optional[Session] = 
                 github_cfg.pop("base_url", None)
         github_cfg.pop("automation", None)
         config_payload["github"] = github_cfg
+
+    if is_section_touched("heet"):
+        # HEET has one thing to store. The panel renders the stored token
+        # back into its field, so a posted blank clears it; a form that does
+        # not post the field keeps what is stored.
+        existing_heet = config_payload.get("heet") if isinstance(config_payload.get("heet"), dict) else {}
+        heet_cfg: dict = {"enabled": as_bool(form.get("heet_enabled"))}
+        heet_token_value = (
+            (form.get("heet_token") or "").strip()
+            if "heet_token" in form
+            else str(sanitize_runtime_profile_heet(existing_heet).get("token") or "")
+        )
+        if heet_token_value:
+            heet_cfg["token"] = heet_token_value
+        config_payload["heet"] = heet_cfg
 
     if is_section_touched("mobile"):
         mobile_cfg = (

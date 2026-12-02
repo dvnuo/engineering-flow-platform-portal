@@ -36,7 +36,7 @@ from urllib.parse import quote, unquote, urlencode, urlsplit, urlunsplit
 
 import httpx
 
-from app.schemas.runtime_profile import HEET_DEFAULT_APPLICATION_NAME
+from app.schemas.runtime_profile import HEET_APPLICATION_NAME
 from app.services import connector_http
 from app.services.app_sdk._outbound import (
     CONNECT_TIMEOUT_SECONDS,
@@ -271,8 +271,20 @@ def _resolve(config: Any, kind: str) -> _Target | None:
             return None
         return _target(kind, base_url, {"Authorization": f"Bearer {token}"}, None, [token])
 
-    # What the connector sends besides its sign-in; HEET alone has any.
-    fixed: dict[str, str] = {}
+    if kind == "heet":
+        # HEET is one service: its address is the deployment's and the
+        # section holds the owner's token. HEET takes the token bare, with no
+        # scheme word in front of it, and wants the caller named beside it:
+        # the request its Test button sends
+        # (runtime_profile_test_service._test_heet) and the heet CLI sends.
+        token = str(section.get("token") or "").strip()
+        base_url = _clean_base_url(connector_http.heet_base_url())
+        if not token or not base_url:
+            return None
+        return _target(
+            kind, base_url, {"Authorization": token}, None, [token], {"application-name": HEET_APPLICATION_NAME}
+        )
+
     if kind in ("jira", "confluence"):
         # A row that is switched off is not the assistant's either.
         rows = [row for row in (section.get("instances") or []) if isinstance(row, dict) and row.get("enabled") is not False]
@@ -292,14 +304,7 @@ def _resolve(config: Any, kind: str) -> _Target | None:
         username = str(instance.get("username") or "").strip()
         token = str(instance.get("token") or "").strip()
         password = str(instance.get("password") or "").strip()
-        if kind == "heet":
-            # HEET takes its token bare, with no scheme word in front of it,
-            # and wants the caller named beside it: the request its Test
-            # button sends (runtime_profile_test_service._test_heet) and the
-            # heet CLI sends. A row without a token goes unsigned, as there.
-            auth = {"Authorization": token} if token else {}
-            fixed = {"application-name": str(instance.get("application_name") or "").strip() or HEET_DEFAULT_APPLICATION_NAME}
-        elif kind == "splunk":
+        if kind == "splunk":
             if token:
                 auth = {"Authorization": f"Bearer {token}"}
             elif username and password:
@@ -321,7 +326,6 @@ def _resolve(config: Any, kind: str) -> _Target | None:
         auth,
         str(setting).strip() or None if setting is not None else None,
         [str(instance.get("token") or "").strip(), str(instance.get("password") or "").strip()],
-        fixed,
     )
 
 

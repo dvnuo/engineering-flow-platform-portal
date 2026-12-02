@@ -1443,11 +1443,10 @@ def test_writing_needs_the_owners_leave_for_that_connector(sdk, upstream):
     assert error_of(sdk.post("/connectors/github/request", {"method": "POST", "path": "/x", "json": {}}))["code"] == "method_not_allowed"
 
 
-def test_heet_is_read_with_the_owners_own_token_and_never_written(sdk, upstream):
-    sdk.config["heet"] = {
-        "enabled": True,
-        "instances": [{"name": "main", "url": "https://api.heet.example.test", "token": CONNECTOR_TOKEN, "application_name": "release-desk"}],
-    }
+def test_heet_is_read_with_the_owners_own_token_and_never_written(sdk, upstream, monkeypatch):
+    # The address is the deployment's; the owner's connector is a token.
+    monkeypatch.setattr(get_settings(), "heet_base_url", "https://api.heet.example.test/")
+    sdk.config["heet"] = {"enabled": True, "token": CONNECTOR_TOKEN}
     # A row that says the app may write to HEET (written by hand: the owner
     # API refuses it) changes nothing.
     sdk.change(connectors_enabled=["jira", "heet"], connectors_write=["heet"])
@@ -1459,9 +1458,9 @@ def test_heet_is_read_with_the_owners_own_token_and_never_written(sdk, upstream)
     assert read.status_code == 200
     request = upstream.requests[-1]
     assert str(request.url) == "https://api.heet.example.test/people/v2?level2=Payments"
-    # The token as HEET issued it, with no scheme word, and the owner's name for the caller.
+    # The token as HEET issued it, with no scheme word, and the Portal's name for the caller.
     assert request.headers["authorization"] == CONNECTOR_TOKEN
-    assert request.headers["application-name"] == "release-desk"
+    assert request.headers["application-name"] == "efp"
     assert CONNECTOR_TOKEN not in read.text
 
     for method in ("POST", "PUT", "PATCH", "DELETE"):
