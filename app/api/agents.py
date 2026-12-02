@@ -311,6 +311,7 @@ def list_agent_statuses(user=Depends(get_current_user), db: Session = Depends(ge
                 last_error=agent.last_error,
                 startup=startup_view(agent.status, agent.last_error),
                 settings_restart_pending=restart_pending,
+                last_activity_at=agent.last_activity_at,
             )
         )
     return AgentStatusBatchResponse(statuses=statuses)
@@ -775,6 +776,7 @@ async def agent_status(agent_id: str, user=Depends(get_current_user), db: Sessio
         applied_profile_revision=applied_profile_revision,
         settings_restart_pending=_can_write(agent, user)
         and profile_restart_pending(agent, desired_profile_revision),
+        last_activity_at=agent.last_activity_at,
     )
 
 

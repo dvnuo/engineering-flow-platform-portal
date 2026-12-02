@@ -1309,6 +1309,7 @@
   "Last sign-in: {time}": "最近登入：{time}",
   "Last test:": "最近一次測試：",
   "Last used {when}, {where}.": "最近一次使用：{when}，{where}。",
+  "Last used: {time}": "最近使用：{time}",
   "Last visit": "最近到訪",
   "Last {n} days": "近 {n} 天",
   "Last {n} day|Last {n} days": "最近 {n} 天",
