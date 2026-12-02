@@ -590,51 +590,50 @@ def _heet_jwt(expires: datetime) -> str:
     return f"{part({'typ': 'JWT', 'alg': 'none'})}.{part({'sub': '43000001', 'exp': int(expires.timestamp())})}.c2ln"
 
 
-def _heet_config(**instance) -> dict:
-    row = {"name": "main", "url": "https://api.heet.example.test/", **instance}
-    return {"heet": {"enabled": True, "default_instance": "main", "instances": [row]}}
+HEET_ADDRESS = "https://api.heet.example.test"
 
 
-def test_heet_reads_the_update_status_with_the_bare_token_and_the_application_name(monkeypatch):
+def _heet_config(token: str = "heet-token") -> dict:
+    return {"heet": {"enabled": True, "token": token}}
+
+
+@pytest.fixture
+def heet_address(monkeypatch):
+    """The deployment's HEET_BASE_URL: no connector row names HEET's address."""
+    monkeypatch.setattr(test_service_module.connector_http, "heet_base_url", lambda: HEET_ADDRESS)
+
+
+def test_heet_reads_the_update_status_with_the_bare_token_and_names_itself_efp(monkeypatch, heet_address):
     seen = _mock_http(monkeypatch, lambda request: httpx.Response(200, json={"status": "COMPLETED"}))
 
-    ok, message = _run(RuntimeProfileTestService().run_test("heet", _heet_config(token="heet-token", application_name="release-desk")))
+    ok, message = _run(RuntimeProfileTestService().run_test("heet", _heet_config()))
 
     assert ok is True, message
-    assert message == "HEET connection OK for main."
+    assert message == "HEET connection OK."
     request = seen[0]
     assert str(request.url) == "https://api.heet.example.test/update-status"
     # HEET takes the token as it is: no Bearer, no Basic. The heet CLI sends
     # the same two headers, so what Test proves is what the assistant uses.
     assert request.headers["Authorization"] == "heet-token"
-    assert request.headers["application-name"] == "release-desk"
+    assert request.headers["application-name"] == "efp"
 
 
-def test_heet_names_itself_efp_when_the_row_gives_no_application_name(monkeypatch):
-    seen = _mock_http(monkeypatch, lambda request: httpx.Response(200, json={}))
-
-    ok, _ = _run(RuntimeProfileTestService().run_test("heet", _heet_config(token="heet-token")))
-
-    assert ok is True
-    assert seen[0].headers["application-name"] == "efp"
-
-
-def test_heet_says_when_the_token_runs_out(monkeypatch):
+def test_heet_says_when_the_token_runs_out(monkeypatch, heet_address):
     _mock_http(monkeypatch, lambda request: httpx.Response(200, json={}))
     expires = datetime(2031, 12, 1, 8, 0, tzinfo=timezone.utc)
 
-    ok, message = _run(RuntimeProfileTestService().run_test("heet", _heet_config(token=_heet_jwt(expires))))
+    ok, message = _run(RuntimeProfileTestService().run_test("heet", _heet_config(_heet_jwt(expires))))
 
     assert ok is True
     # Every member is in Hong Kong, so the time is given there.
-    assert message == "HEET connection OK for main. The token is valid until 2031-12-01 16:00 HKT."
+    assert message == "HEET connection OK. The token is valid until 2031-12-01 16:00 HKT."
 
 
-def test_heet_reports_a_refused_token_and_that_it_expired_without_printing_it(monkeypatch):
+def test_heet_reports_a_refused_token_and_that_it_expired_without_printing_it(monkeypatch, heet_address):
     _mock_http(monkeypatch, lambda request: httpx.Response(401, text="Unauthorized"))
     token = _heet_jwt(datetime(2020, 1, 1, 0, 0, tzinfo=timezone.utc))
 
-    ok, message = _run(RuntimeProfileTestService().run_test("heet", _heet_config(token=token)))
+    ok, message = _run(RuntimeProfileTestService().run_test("heet", _heet_config(token)))
 
     assert ok is False
     assert message.startswith("HTTP 401: Unauthorized")
@@ -642,24 +641,48 @@ def test_heet_reports_a_refused_token_and_that_it_expired_without_printing_it(mo
     assert token not in message
 
     # A refusal of a token that names no expiry is reported as it is.
-    ok, message = _run(RuntimeProfileTestService().run_test("heet", _heet_config(token="opaque-token")))
+    ok, message = _run(RuntimeProfileTestService().run_test("heet", _heet_config("opaque-token")))
     assert ok is False and "expired" not in message and "opaque-token" not in message
 
 
-def test_heet_without_a_token_is_reported_as_anonymous(monkeypatch):
+def test_heet_without_a_token_asks_for_one_and_sends_nothing(monkeypatch, heet_address):
     seen = _mock_http(monkeypatch, lambda request: httpx.Response(200, json={}))
+
+    ok, message = _run(RuntimeProfileTestService().run_test("heet", {"heet": {"enabled": True}}))
+
+    assert ok is False
+    assert message == "No HEET token found. Paste your HEET token."
+    assert seen == []
+
+
+def test_heet_that_is_switched_off_is_not_tested(monkeypatch, heet_address):
+    seen = _mock_http(monkeypatch, lambda request: httpx.Response(200, json={}))
+
+    ok, message = _run(RuntimeProfileTestService().run_test("heet", {"heet": {"enabled": False, "token": "heet-token"}}))
+
+    assert ok is False and "heet.enabled=true" in message
+    assert seen == []
+
+
+def test_heet_cannot_be_tested_where_the_portal_was_not_told_its_address(monkeypatch):
+    seen = _mock_http(monkeypatch, lambda request: httpx.Response(200, json={}))
+    monkeypatch.setattr(test_service_module.connector_http, "heet_base_url", lambda: "")
 
     ok, message = _run(RuntimeProfileTestService().run_test("heet", _heet_config()))
 
-    assert ok is True
-    assert "anonymous" in message
-    assert "Authorization" not in seen[0].headers
-
-
-def test_heet_needs_an_instance_with_a_url():
-    ok, message = _run(RuntimeProfileTestService().run_test("heet", {"heet": {"enabled": True, "instances": [{"name": "main"}]}}))
     assert ok is False
-    assert "No usable HEET instance" in message
+    assert "HEET_BASE_URL is not set" in message
+    assert seen == []
+
+
+def test_the_heet_address_is_the_deployments_setting_without_a_trailing_slash(monkeypatch):
+    from types import SimpleNamespace
+
+    connector_http = test_service_module.connector_http
+    monkeypatch.setattr(connector_http, "get_settings", lambda: SimpleNamespace(heet_base_url=" https://api.heet.example.test/ "))
+    assert connector_http.heet_base_url() == "https://api.heet.example.test"
+    monkeypatch.setattr(connector_http, "get_settings", lambda: SimpleNamespace(heet_base_url=""))
+    assert connector_http.heet_base_url() == ""
 
 
 @pytest.mark.parametrize(

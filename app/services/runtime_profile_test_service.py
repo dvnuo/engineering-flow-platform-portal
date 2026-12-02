@@ -8,7 +8,7 @@ from urllib.parse import unquote, urlparse
 
 import httpx
 
-from app.schemas.runtime_profile import HEET_DEFAULT_APPLICATION_NAME, PGSQL_DEFAULT_PORT
+from app.schemas.runtime_profile import HEET_APPLICATION_NAME, PGSQL_DEFAULT_PORT
 from app.services import connector_http
 from app.services.ai_platform_config import (
     IMAGE_ANALYSIS_SECTION,
@@ -211,22 +211,20 @@ class RuntimeProfileTestService:
         heet_cfg = config.get("heet") if isinstance(config.get("heet"), dict) else {}
         if not bool(heet_cfg.get("enabled")):
             return False, "HEET test requires heet.enabled=true."
-        instance = self._default_instance(heet_cfg)
-        base_url = str((instance or {}).get("url") or "").strip().rstrip("/")
-        if not instance or not base_url:
-            return False, "No usable HEET instance found. Provide the API URL and a token."
+        token = str(heet_cfg.get("token") or "").strip()
+        if not token:
+            return False, "No HEET token found. Paste your HEET token."
+        base_url = connector_http.heet_base_url()
+        if not base_url:
+            return False, "This Portal has no HEET address to test against (HEET_BASE_URL is not set); ask an administrator."
 
         # HEET takes the token bare, with no Bearer in front of it, and wants
         # the caller named beside it. The heet CLI sends the same two headers
         # (engineering-flow-platform-tools internal/heet/client.go); keep the
         # two the same, or the token a member's Test proved is not what the
         # assistant sends.
-        token = str(instance.get("token") or "").strip()
-        application_name = str(instance.get("application_name") or "").strip() or HEET_DEFAULT_APPLICATION_NAME
-        headers = {"Accept": "application/json", "application-name": application_name}
-        if token:
-            headers["Authorization"] = token
-        choice, plan = self._egress(config, "heet", hostname_of(base_url), instance.get("proxy"))
+        headers = {"Accept": "application/json", "application-name": HEET_APPLICATION_NAME, "Authorization": token}
+        choice, plan = self._egress(config, "heet", hostname_of(base_url))
         ok, message, _ = await self._http_request(
             method="GET",
             url=f"{base_url}/update-status",
@@ -239,11 +237,8 @@ class RuntimeProfileTestService:
             if expiry is not None and expiry <= datetime.now(timezone.utc):
                 message += f" The token expired on {_hong_kong_time(expiry)}; paste a new one."
             return False, message + self._path_text(choice, "HEET")
-        name = self._instance_label(instance, base_url)
-        if not token:
-            return True, f"HEET reachable for {name}, but no token is set (anonymous access)."
         valid_until = f" The token is valid until {_hong_kong_time(expiry)}." if expiry is not None else ""
-        return True, f"HEET connection OK for {name}.{valid_until}"
+        return True, f"HEET connection OK.{valid_until}"
 
     async def _test_splunk(self, config: dict) -> tuple[bool, str]:
         splunk_cfg = config.get("splunk") if isinstance(config.get("splunk"), dict) else {}

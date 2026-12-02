@@ -73,7 +73,7 @@ RUNTIME_PROFILE_CLI_TOOL_INSTRUCTIONS = (
     "find an endpoint with `heet api list --search <words> --json` (or `heet api tags --json`), read its parameters with `heet api describe <operation> --json`, "
     "then call it with `heet api get <path> --query key=value --json`; never guess a path or a parameter, narrow large results with the endpoint's own filters, "
     "and pass `--output <file>` to keep a whole response that `--limit` cuts. "
-    "For every nexus, splunk, pgsql, and heet command add --json and use --instance when several instances are configured. "
+    "For every nexus, splunk, pgsql, and heet command add --json; for nexus, splunk, and pgsql use --instance when several instances are configured (heet has no instances). "
     "Run write operations with --dry-run before executing them. Use --yes only for destructive "
     "operations after the user explicitly confirms. Credentials come from the user's Portal connectors and are applied in "
     "the runtime container through CLIs or environment variables; if a CLI returns auth_failed, tell the user which "
@@ -145,6 +145,13 @@ def _has_enabled_instance_section(config: dict[str, Any], section: str) -> bool:
         if endpoint:
             return True
     return False
+
+
+def _has_enabled_heet_config(config: dict[str, Any]) -> bool:
+    heet = config.get("heet")
+    if not isinstance(heet, dict) or heet.get("enabled") is not True:
+        return False
+    return bool(str(heet.get("token") or "").strip())
 
 
 def _has_enabled_github_config(config: dict[str, Any]) -> bool:
@@ -245,7 +252,7 @@ def _has_enabled_external_cli_config(config: dict[str, Any]) -> bool:
         or _has_enabled_jenkins_config(config)
         or _has_enabled_instance_section(config, "nexus")
         or _has_enabled_instance_section(config, "splunk")
-        or _has_enabled_instance_section(config, "heet")
+        or _has_enabled_heet_config(config)
         or _has_enabled_pgsql_config(config)
         or _has_enabled_mobile_config(config)
         or _has_enabled_github_config(config)

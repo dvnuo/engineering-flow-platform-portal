@@ -359,7 +359,7 @@
       {{ group_scope_close() }}
     </section>
 
-    <section class="portal-panel-section" data-instance-group="heet">
+    <section class="portal-panel-section">
       {{ group_scope_open('heet') }}
       <div class="portal-settings-section-head portal-settings-section-head--leading-toggle">
         <div class="portal-settings-section-title"><span class="portal-section-accent" aria-hidden="true"></span><h6>HEET</h6></div>
@@ -371,13 +371,11 @@
         </label>
         <span>{{ t("Offer {name} to members", name="HEET") }}</span>
       </div>
-      <label class="portal-form-label"><span class="portal-form-label">{{ t("Default instance") }}</span><input type="text" name="heet_default_instance" value="{{ seed.get('heet', {}).get('default_instance', '') }}" placeholder="{{ t('Optional; the instance used when a command names none') }}" class="portal-form-input" /></label>
-      {{ instance_group('heet', 'HEET', [
-          {'key': 'name', 'label': t('Name'), 'placeholder': 'main'},
-          {'key': 'url', 'label': t('API URL'), 'placeholder': 'https://api.heet.example.com'},
-          {'key': 'token', 'label': t('Shared HEET token'), 'type': 'password', 'placeholder': t('Optional')},
-          {'key': 'application_name', 'label': t('Application name'), 'placeholder': 'efp'}
-      ]) }}
+      <label class="portal-form-label">
+        <span class="portal-form-label">{{ t("Shared HEET token") }}</span>
+        <input type="password" name="heet_token" value="{{ seed.get('heet', {}).get('token', '') }}"
+               placeholder="{{ t('Optional') }}" class="portal-form-input" />
+      </label>
       {{ group_scope_close() }}
     </section>
 

@@ -114,7 +114,6 @@ class RuntimeProfileService:
             },
             "heet": {
                 "enabled": False,
-                "instances": [],
             },
             "mobile-auto": {
                 "enabled": False,

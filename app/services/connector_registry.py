@@ -307,6 +307,11 @@ def _github_state(config: Mapping[str, Any]) -> str:
     return _enabled_or_off(github, bool(_text(token)))
 
 
+def _heet_state(config: Mapping[str, Any]) -> str:
+    heet = _section(config, "heet")
+    return _enabled_or_off(heet, bool(_text(heet.get("token"))))
+
+
 def _aws_state(config: Mapping[str, Any]) -> str:
     aws = _section(config, "aws")
     return _enabled_or_off(aws, bool(_text(aws.get("username")) or aws.get("accounts")))
@@ -434,7 +439,7 @@ SETTINGS_CONNECTORS: tuple[ConnectorSpec, ...] = (
         "Code & delivery",
         N_("Look up engineering metrics in HEET: applications, changes and releases, pipelines, people and code contributions."),
         icon="gauge",
-        state_of=_instances_state("heet"),
+        state_of=_heet_state,
         test_targets=("heet",),
     ),
     _settings_connector(

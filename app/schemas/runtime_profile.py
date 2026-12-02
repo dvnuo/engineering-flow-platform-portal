@@ -32,20 +32,16 @@ ALLOWED_RUNTIME_PROFILE_SECTIONS = {
     "debug",
 }
 
-# The troubleshooting CLIs (nexus, splunk, pgsql) and heet, the CLI of the
-# engineering metrics service, share one section shape: an enabled flag, a
-# default instance name and a list of named instances the assistant addresses
-# with --instance.
-TROUBLESHOOTING_INSTANCE_SECTIONS = ("nexus", "splunk", "pgsql", "heet")
+# The troubleshooting CLIs (nexus, splunk, pgsql) share one section
+# shape: an enabled flag, a default instance name and a list of named
+# instances the assistant addresses with --instance.
+TROUBLESHOOTING_INSTANCE_SECTIONS = ("nexus", "splunk", "pgsql")
 
-# What the heet CLI names itself to HEET (the application-name header) when a
-# row does not say; the Portal's Test button sends the same. Keep equal to
-# DefaultApplicationName in engineering-flow-platform-tools
+# What the Portal names itself to HEET (the application-name header) when its
+# Test button or an app's request reads it; the heet CLI sends the same. Keep
+# equal to ApplicationName in engineering-flow-platform-tools
 # (internal/heet/client.go).
-HEET_DEFAULT_APPLICATION_NAME = "efp"
-# A header value: one short word, so nothing a member types can break out of
-# the header it is sent in.
-HEET_APPLICATION_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+HEET_APPLICATION_NAME = "efp"
 
 PORTAL_MANAGED_FIELD_TREE = {
     "llm": {
@@ -157,10 +153,11 @@ PORTAL_MANAGED_FIELD_TREE = {
         "instances": True,
         "default_instance": True,
     },
+    # HEET is one service at one address (HEET_BASE_URL, set where the Portal
+    # is deployed), so a member's section is a token and nothing else.
     "heet": {
         "enabled": True,
-        "instances": True,
-        "default_instance": True,
+        "token": True,
     },
     "pgsql": {
         "enabled": True,
@@ -381,22 +378,8 @@ def sanitize_runtime_profile_external_instances(value, *, kind: str) -> list[dic
             )
             if max_results is not None:
                 sanitized_item["max_results"] = max_results
-        if kind == "heet":
-            # HEET signs in with a token and nothing else, so a username or a
-            # password is not kept: the runtime would only have to drop it.
-            sanitized_item.pop("username", None)
-            sanitized_item.pop("password", None)
-            application_name = sanitize_runtime_profile_heet_application_name(item.get("application_name"))
-            if application_name:
-                sanitized_item["application_name"] = application_name
         sanitized_instances.append(sanitized_item)
     return sanitized_instances
-
-
-def sanitize_runtime_profile_heet_application_name(value) -> str:
-    """The name a HEET row gives the caller, or "" for one that is not a name."""
-    cleaned = str(value or "").strip()
-    return cleaned if HEET_APPLICATION_NAME_PATTERN.match(cleaned) else ""
 
 
 # What the splunk CLI accepts for --count, so a typo cannot ask for a million
@@ -512,7 +495,27 @@ def sanitize_runtime_profile_splunk(value) -> dict:
 
 
 def sanitize_runtime_profile_heet(value) -> dict:
-    return sanitize_runtime_profile_named_instance_section(value, kind="heet")
+    """The HEET section: whether it is on, and the member's token.
+
+    A section saved while HEET still had named instances keeps the token of
+    its first usable row; the rows themselves, their addresses and
+    application names are gone.
+    """
+    if not isinstance(value, dict):
+        return {}
+    out: dict = {}
+    if "enabled" in value:
+        out["enabled"] = _runtime_profile_bool(value.get("enabled"))
+    token = str(value.get("token") or "").strip()
+    if not token and isinstance(value.get("instances"), list):
+        for item in value["instances"]:
+            if isinstance(item, dict) and item.get("enabled", True) is not False:
+                token = str(item.get("token") or "").strip()
+                if token:
+                    break
+    if token:
+        out["token"] = token
+    return out
 
 
 # The Proxy connector: a list of named proxies, the one the pod environment
@@ -686,7 +689,6 @@ TROUBLESHOOTING_SECTION_SANITIZERS = {
     "nexus": sanitize_runtime_profile_nexus,
     "splunk": sanitize_runtime_profile_splunk,
     "pgsql": sanitize_runtime_profile_pgsql,
-    "heet": sanitize_runtime_profile_heet,
 }
 
 
@@ -1332,6 +1334,11 @@ def sanitize_runtime_profile_config_dict(data: dict) -> dict:
         sanitized["confluence"] = sanitize_runtime_profile_confluence(sanitized.get("confluence"))
     if "github" in sanitized:
         sanitized["github"] = sanitize_runtime_profile_github(sanitized.get("github"))
+    if isinstance(top_level.get("heet"), dict):
+        # Read before the field tree filtered it: a section stored while HEET
+        # had named instances keeps its token in rows the tree no longer lets
+        # through.
+        sanitized["heet"] = sanitize_runtime_profile_heet(top_level["heet"])
     if "aws" in sanitized:
         sanitized["aws"] = sanitize_runtime_profile_aws(sanitized.get("aws"))
     if "jenkins" in sanitized:
@@ -1419,6 +1426,14 @@ def redact_runtime_profile_config_for_public_response(config: dict) -> dict:
         token_values = [str(github.pop(key, "")).strip() for key in ("api_token", "token", "access_token")]
         token_present = any(token_values)
         github["api_token_present"] = token_present
+    heet = redacted.get("heet")
+    if isinstance(heet, dict):
+        # A section stored while HEET had named instances carries its token
+        # in the rows; neither they nor the token leave.
+        token = sanitize_runtime_profile_heet(heet).get("token", "")
+        for key in ("token", "instances", "default_instance"):
+            heet.pop(key, None)
+        heet["token_present"] = bool(token)
     aws = redacted.get("aws")
     if isinstance(aws, dict):
         aws["password_present"] = bool(str(aws.pop("password", "")).strip())
