@@ -6454,6 +6454,84 @@ details[open] > summary .message-file-chevron { transform: translateY(2px) rotat
   font-size: 12px;
 }
 
+/* The permission page of an app that uses each visitor's own connectors
+   (app_consent.html): what the app would use, one row each. */
+.portal-consent-list,
+.portal-consent-facts {
+  display: grid;
+  gap: 8px;
+  margin: 22px 0 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+
+.portal-consent-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--portal-border);
+  border-radius: 14px;
+  background: var(--portal-surface);
+}
+
+.portal-consent-item svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--portal-accent-strong);
+}
+
+.portal-consent-item strong {
+  display: block;
+  color: var(--portal-text);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.portal-consent-item small {
+  display: block;
+  margin-top: 2px;
+  color: var(--portal-text-secondary);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.portal-consent-item .portal-consent-setup {
+  margin-top: 6px;
+  color: var(--portal-warning);
+}
+
+.portal-consent-item .portal-consent-setup a {
+  margin-left: 4px;
+  color: var(--portal-accent-strong);
+  font-weight: 600;
+}
+
+.portal-consent-facts {
+  gap: 4px;
+  margin-top: 16px;
+  color: var(--portal-text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.portal-consent-facts li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.portal-consent-facts svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--portal-success, var(--portal-accent-strong));
+}
+
+.portal-consent-note {
+  text-align: left;
+}
+
 @keyframes portal-access-card-in {
   from { opacity: 0; transform: translateY(14px) scale(.98); }
   to { opacity: 1; transform: translateY(0) scale(1); }

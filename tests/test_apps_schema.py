@@ -1,4 +1,4 @@
-"""Migrations 0048 and 0049 and the models of the Apps feature."""
+"""Migrations 0048, 0049 and 0052 and the models of the Apps feature."""
 
 from datetime import date, datetime
 from pathlib import Path
@@ -18,6 +18,7 @@ APP_TABLES = (
     "app_traffic_daily",
     "app_visits",
     "app_audit_events",
+    "app_consents",
 )
 ROLLUP_DIMS = ["day", "user_id", "agent_id", "app_id", "runtime_type", "kind", "model"]
 

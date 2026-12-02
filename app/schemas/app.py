@@ -44,6 +44,8 @@ class AppUpdateRequest(BaseModel):
     llm_enabled: Optional[bool] = None
     connectors_enabled: Optional[list[str]] = None
     connectors_write: Optional[list[str]] = None
+    # "owner" or "visitor": whose model provider and connectors the app's calls run on.
+    connectors_from: Optional[str] = None
     # System administrators only; null = the platform default.
     daily_credits: Optional[float] = None
     daily_tokens: Optional[int] = None
@@ -171,6 +173,16 @@ class AppManageFields(BaseModel):
     latest_release: Optional[AppReleaseSummary] = None
 
 
+class AppConsentInfo(BaseModel):
+    """The signed-in member's permission for an app to use their own model provider and connectors."""
+
+    granted_at: datetime
+    # What the member was shown when they agreed.
+    llm: bool
+    uses: list[str]
+    write: list[str]
+
+
 class AppResponse(BaseModel):
     id: str
     slug: str
@@ -183,6 +195,12 @@ class AppResponse(BaseModel):
     # What is in force: "anyone" only when the platform allows it and the app is approved.
     effective_visibility: str
     anyone_pending_approval: bool
+    # Whose model provider and connectors the app's calls run on, as it is in
+    # force: "owner", or "visitor" for those of the member who is using it.
+    connectors_from: str
+    # On a "visitor" app: what the signed-in member allowed it to use of theirs, while that
+    # still covers the app; null when they have not (the owner never has to).
+    my_consent: Optional[AppConsentInfo] = None
     owner: AppMember
     is_owner: bool
     can_manage: bool
@@ -349,6 +367,8 @@ class AppSettingsResponse(BaseModel):
     # Those of them an app may only read: no write switch is offered for one.
     read_only_connector_types: list[str]
     capability_types: list[str]
+    # What ``connectors_from`` may be.
+    connectors_from: list[str]
     visibilities: list[str]
     app_types: list[str]
     reserved_slugs: list[str]

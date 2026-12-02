@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from contextlib import AsyncExitStack
 from datetime import datetime
+import logging
 from typing import Any, Callable, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -57,6 +58,7 @@ from app.schemas.app import (
     AppReleaseSummary,
     AppRepoRefsResponse,
     AppResponse,
+    AppConsentInfo,
     AppSettingsResponse,
     AppStatusResponse,
     AppTemplateInfo,
@@ -66,6 +68,7 @@ from app.schemas.app import (
     AppUpdateRequest,
 )
 from app.services.apps import audit
+from app.services.apps import consent as app_consent
 from app.services.apps import settings as apps_settings
 from app.services.apps import tokens as app_tokens
 from app.services.apps.access import (
@@ -85,11 +88,13 @@ from app.services.apps.host_state import host_state
 from app.services.apps.names import (
     APP_CAPABILITY_TYPES,
     APP_CONNECTOR_TYPES,
+    APP_CONNECTORS_FROM,
     APP_READ_ONLY_CONNECTOR_TYPES,
     APP_TYPES,
     APP_VISIBILITIES,
     RESERVED_SLUGS,
     RELEASE_RUNNING,
+    connectors_from,
 )
 from app.services.apps.rate_limit import REPO_READS_PER_MINUTE, repo_read_limiter
 from app.services.apps.source import AppSourceService, parse_repo_url, source_for, web_host_of
@@ -121,6 +126,8 @@ def require_apps_enabled() -> None:
     if not apps_settings.apps_enabled():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=N_("Not found"))
 
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/apps",
@@ -214,6 +221,21 @@ def _template_info(db: Session, app: App) -> Optional[AppTemplateInfo]:
     )
 
 
+def _consent_info(db: Session, app: App, user: Any) -> Optional[AppConsentInfo]:
+    """What the signed-in member allowed the app to use of theirs, while that is in force."""
+    user_id = getattr(user, "id", None)
+    row = app_consent.current_consent(db, app, user_id) if user_id is not None else None
+    if row is None:
+        return None
+    scope = row.scope
+    return AppConsentInfo(
+        granted_at=row.updated_at,
+        llm=bool(scope.get("llm")),
+        uses=[str(item) for item in scope.get("uses") or []],
+        write=[str(item) for item in scope.get("write") or []],
+    )
+
+
 def _app_response(
     db: Session,
     app: App,
@@ -271,6 +293,8 @@ def _app_response(
         visibility=app.visibility,
         effective_visibility=effective_visibility(app),
         anyone_pending_approval=anyone_pending_approval(app),
+        connectors_from=connectors_from(app),
+        my_consent=_consent_info(db, app, user),
         owner=_member(db, owner) or AppMember(id=app.owner_user_id, username="", display_name=""),
         is_owner=app.owner_user_id == getattr(user, "id", None),
         can_manage=manage,
@@ -367,6 +391,7 @@ def get_apps_settings(user=Depends(get_current_user), db: Session = Depends(get_
         connector_types=list(APP_CONNECTOR_TYPES),
         read_only_connector_types=list(APP_READ_ONLY_CONNECTOR_TYPES),
         capability_types=list(APP_CAPABILITY_TYPES),
+        connectors_from=list(APP_CONNECTORS_FROM),
         visibilities=[item for item in APP_VISIBILITIES if item != "anyone" or apps_settings.anyone_enabled()],
         app_types=list(APP_TYPES),
         reserved_slugs=sorted(RESERVED_SLUGS),
@@ -521,10 +546,28 @@ def update_app(app_id: str, payload: AppUpdateRequest, user=Depends(get_current_
         llm_enabled=field("llm_enabled"),
         connectors_enabled=field("connectors_enabled"),
         connectors_write=field("connectors_write"),
+        connectors_from=field("connectors_from"),
         daily_credits=field("daily_credits", nullable=True),
         daily_tokens=field("daily_tokens", nullable=True),
     )
     return _app_response(db, app, user, with_env=True)
+
+
+@router.delete("/{app_id}/consent", response_model=AppResponse)
+def withdraw_consent(app_id: str, user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """The signed-in member takes back what they allowed the app to use of theirs.
+
+    From this moment the app's calls for them are refused; the app's page
+    asks them again the next time they open it. Answers the app as they see
+    it now, whether or not there was anything to take back.
+    """
+    service = _service(db)
+    app = service.get_for_view(app_id, user)
+    if app_consent.withdraw(db, app.id, user.id):
+        logger.info("apps: member %s took back what app %s may use of theirs", user.id, app.id)
+        service.forget_remembered_access(app)
+    visits = AppTrafficRepository(db).last_visits_of_user(user.id, [app.id])
+    return _app_response(db, app, user, last_visited_at=visits.get(app.id), with_env=True)
 
 
 @router.delete("/{app_id}")

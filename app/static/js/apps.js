@@ -313,6 +313,33 @@
     return AUDIENCE_ORDER.indexOf(to) > AUDIENCE_ORDER.indexOf(from);
   }
 
+  // ---- whose connectors an app uses ------------------------------------------
+
+  // One choice for the whole app, made beside who may open it
+  // (app/services/apps/names.py: connectors_from). Worded like the audiences:
+  // "the owner", so the words read right for an administrator too.
+  const CONNECTOR_SOURCES = [
+    {
+      value: "owner",
+      label: N_("The owner's"),
+      detail: N_("Everyone who opens the app uses the owner's model provider and connectors: they see what the owner's accounts may see, and their use counts against the owner."),
+    },
+    {
+      value: "visitor",
+      label: N_("Each person's own"),
+      detail: N_("Everyone uses their own model provider and connectors: they see only what their own accounts may see, and their use counts against themselves. Each person is asked once before the app may use theirs."),
+    },
+  ];
+
+  function connectorSourceLabel(value) {
+    const found = CONNECTOR_SOURCES.filter(function (item) { return item.value === value; })[0];
+    return found ? tv(found.label) : String(value || "");
+  }
+
+  function usesVisitorConnectors(app) {
+    return Boolean(app) && app.connectors_from === "visitor";
+  }
+
   // ---- what an app is doing, in plain words ---------------------------------
 
   const STATE_LABELS = {
@@ -668,6 +695,7 @@
     llm_enabled: N_("the model provider switch"),
     connectors_enabled: N_("the connectors"),
     connectors_write: N_("which connectors may write"),
+    connectors_from: N_("whose connectors it uses"),
     daily_credits: N_("the daily credits limit"),
     daily_tokens: N_("the daily tokens limit"),
   };
@@ -847,9 +875,18 @@
       '<span title="' + esc(t("Who may open it")) + '"><i data-lucide="users" class="w-4 h-4"></i>' +
       esc(audienceLabel(app.effective_visibility || app.visibility)) + "</span>"
     );
+    if (usesVisitorConnectors(app)) {
+      meta.push(
+        '<span title="' + esc(t("Whose connectors it uses")) + '"><i data-lucide="plug" class="w-4 h-4"></i>' +
+        esc(app.is_owner ? t("Each person's own connectors") : t("Uses your own connectors")) + "</span>"
+      );
+    }
     const actions = [];
     if (app.can_manage) {
       actions.push('<button type="button" class="portal-btn" data-app-manage="' + esc(app.id) + '">' + esc(t("Manage")) + "</button>");
+    } else if (usesVisitorConnectors(app)) {
+      // What the app may use of theirs, and the way to take that back, is on its page.
+      actions.push('<button type="button" class="portal-btn" data-app-manage="' + esc(app.id) + '">' + esc(t("Details")) + "</button>");
     }
     if (url) {
       actions.push(
@@ -1622,6 +1659,8 @@
     image_analysis: {
       name: N_("Image analysis"),
       detail: N_("The app reads images with the owner's Image analysis connector, and each call counts against the app's daily limit."),
+      // On an app that uses each visitor's own connectors.
+      visitorDetail: N_("The app reads images with each person's own Image analysis connector, and each call counts against that person's daily limit in the app."),
     },
   };
 
@@ -1775,6 +1814,62 @@
     drawIcons(page.root);
   }
 
+  // What a member allowed an app to use of theirs, as a list of names.
+  function consentList(consent) {
+    const names = [];
+    if (consent && consent.llm) names.push(t("Model provider"));
+    ((consent && consent.uses) || []).forEach(function (type) {
+      const writes = ((consent && consent.write) || []).indexOf(type) >= 0;
+      names.push(writes ? t("{name} (read and write)", { name: connectorName(type) }) : connectorName(type));
+    });
+    return names.join(", ");
+  }
+
+  // On an app that uses each visitor's own connectors: what this member
+  // allowed, with the way to take it back, or that they will be asked.
+  function consentBlockHtml(app) {
+    if (!usesVisitorConnectors(app) || app.is_owner) return "";
+    const consent = app.my_consent;
+    if (!consent) {
+      return (
+        '<p class="portal-app-note">' +
+        esc(t("This app works with your own model provider and connectors, not with the owner's. It asks for your permission the first time you open it.")) +
+        "</p>"
+      );
+    }
+    const list = consentList(consent);
+    return (
+      '<div class="portal-app-note portal-app-consent">' +
+      "<span>" + esc(list
+        ? t("You allowed this app to use these of yours {when}: {list}.", { when: formatAgo(consent.granted_at), list: list })
+        : t("You allowed this app to use your own model provider and connectors {when}.", { when: formatAgo(consent.granted_at) })) +
+      "</span> " +
+      '<button type="button" class="portal-app-link" data-app-consent-withdraw>' + esc(t("Take it back")) + "</button>" +
+      "</div>"
+    );
+  }
+
+  async function withdrawConsent() {
+    const owner = page;
+    const app = owner.app;
+    if (!app || !app.my_consent) return;
+    let updated = null;
+    await window.showConfirm({
+      title: t("Stop {name} from using your connectors?", { name: app.name }),
+      message: t("The app can no longer use your model provider or your connectors. It asks you again the next time you open it."),
+      confirmText: t("Take it back"),
+      busyText: t("Saving\u2026"),
+      action: async function () {
+        updated = await request(appPath(owner.appId, "/consent"), { method: "DELETE" });
+        keepApp(owner, updated);
+      },
+    });
+    if (!updated || !pageLive(owner.token)) return;
+    toast(t("{name} can no longer use your connectors.", { name: updated.name }), "success");
+    if (owner.app.can_manage) drawOverview();
+    else drawVisitorPage();
+  }
+
   // Someone who may open the app but not manage it sees what it is and a way in.
   function drawVisitorPage() {
     const app = page.app;
@@ -1790,7 +1885,9 @@
       '<dl class="portal-app-facts">' +
       "<dt>" + esc(t("Owner")) + "</dt><dd>" + esc(ownerName(app)) + "</dd>" +
       "<dt>" + esc(t("Who may open it")) + "</dt><dd>" + esc(audienceLabel(app.effective_visibility || app.visibility)) + "</dd>" +
+      "<dt>" + esc(t("Whose connectors it uses")) + "</dt><dd>" + esc(usesVisitorConnectors(app) ? t("Your own") : connectorSourceLabel("owner")) + "</dd>" +
       "</dl>" +
+      consentBlockHtml(app) +
       "<p class=\"portal-panel-note\">" + esc(t("Only its owner and administrators can change this app.")) + "</p>" +
       (launchable
         ? '<div><a class="portal-btn is-primary" href="' + esc(url) + '" target="_blank" rel="noopener"><i data-lucide="external-link" class="w-4 h-4"></i><span>' +
@@ -2084,6 +2181,19 @@
     }
     audience += ' <button type="button" class="portal-app-link" data-app-tab-open="settings">' + esc(t("Change")) + "</button>";
     facts.push(factHtml(t("Who may open it"), audience));
+    facts.push(factHtml(
+      t("Whose connectors it uses"),
+      esc(connectorSourceLabel(usesVisitorConnectors(app) ? "visitor" : "owner")) +
+      ' <button type="button" class="portal-app-link" data-app-tab-open="settings">' + esc(t("Change")) + "</button>"
+    ));
+    // An administrator on somebody else's app is one of its visitors too.
+    if (usesVisitorConnectors(app) && !app.is_owner && app.my_consent) {
+      facts.push(factHtml(
+        t("Your own permission"),
+        esc(t("You allowed it to use your connectors {when}.", { when: formatAgo(app.my_consent.granted_at) })) +
+        ' <button type="button" class="portal-app-link" data-app-consent-withdraw>' + esc(t("Take it back")) + "</button>"
+      ));
+    }
     const current = app.current_release;
     if (current && current.commit_sha) {
       facts.push(factHtml(
@@ -2981,7 +3091,7 @@
       usageCardHtml(t("Requests"), count(totals.requests), tn(errors, "{n} error", "{n} errors")) +
       usageCardHtml(t("Visitors"), count(totals.visitors), t("signed in or not")) +
       usageCardHtml(t("Model calls"), count(totals.llm_calls), t("{failed} failed", { failed: count(failedCalls) })) +
-      usageCardHtml(t("Credits"), formatCredits(totals.credits), t("spent on the owner's model provider")) +
+      usageCardHtml(t("Credits"), formatCredits(totals.credits), usesVisitorConnectors(page.app) ? t("spent on each person's own model provider") : t("spent on the owner's model provider")) +
       usageCardHtml(t("Connector calls"), count(totals.connector_calls), "") +
       "</div>" +
       '<section class="portal-admin-usage-charts" aria-label="' + esc(t("Visits")) + '">' +
@@ -2991,10 +3101,19 @@
       chartHtml(t("Response time per day (95th percentile)"), slowest ? t("slowest day {n} ms", { n: formatCount(slowest) }) : "", traffic, function (row) { return row.p95_ms; }, ms) +
       "</section>" +
       '<section class="portal-admin-usage-columns">' +
-      '<article class="portal-panel-section"><div class="portal-overview-panel-head"><h3>' + esc(t("Model provider today")) + "</h3><span>" + esc(t("against the daily limit")) + "</span></div>" +
-      meterHtml(t("Credits"), usedCredits, Number(budget.daily_credits) || 0, formatCredits) +
-      meterHtml(t("Tokens"), usedTokens, Number(budget.daily_tokens) || 0, count) +
-      "</article>" +
+      (usesVisitorConnectors(page.app)
+        // Each person has a day of their own here: everyone's use together is not measured against one limit.
+        ? '<article class="portal-panel-section"><div class="portal-overview-panel-head"><h3>' + esc(t("Model provider today")) + "</h3><span>" + esc(t("everyone together")) + "</span></div>" +
+          '<p class="portal-panel-note">' + esc(t("{credits} credits and {tokens} tokens so far, each from the account of the person who used the app. Each person may use up to {limitCredits} credits and {limitTokens} tokens a day.", {
+            credits: formatCredits(usedCredits),
+            tokens: count(usedTokens),
+            limitCredits: formatCredits(Number(budget.daily_credits) || 0),
+            limitTokens: count(Number(budget.daily_tokens) || 0),
+          })) + "</p></article>"
+        : '<article class="portal-panel-section"><div class="portal-overview-panel-head"><h3>' + esc(t("Model provider today")) + "</h3><span>" + esc(t("against the daily limit")) + "</span></div>" +
+          meterHtml(t("Credits"), usedCredits, Number(budget.daily_credits) || 0, formatCredits) +
+          meterHtml(t("Tokens"), usedTokens, Number(budget.daily_tokens) || 0, count) +
+          "</article>") +
       chartHtml(t("Credits per day"), formatCredits(totals.credits), llm, function (row) { return row.credits; }, formatCredits) +
       "</section>" +
       '<section class="portal-admin-usage-columns">' +
@@ -3058,6 +3177,17 @@
     return t("Images that visitors give this app are read with the account of {owner}'s Image analysis connector, and each call counts against the app's daily limit.", { owner: ownerName(page.app) });
   }
 
+  // What everyone's use costs the owner, for an app that uses the owner's
+  // settings: one sentence for each thing that is turned on.
+  function ownerUseWarnings(manage) {
+    const warnings = [];
+    if (manage.llm_enabled) warnings.push(llmWarning());
+    const turnedOn = manage.connectors_enabled || [];
+    if (turnedOn.some(function (item) { return !isCapability(item); })) warnings.push(connectorWarning());
+    if (turnedOn.indexOf(IMAGE_ANALYSIS) >= 0) warnings.push(imageAnalysisWarning());
+    return warnings;
+  }
+
   // Saves changes to the app of `owner`, the page that asked. The answer is
   // that app as it was saved: it is kept on that page and on no other, and
   // the header follows it only while that page is the one on the screen.
@@ -3077,7 +3207,7 @@
   // the page keeps), and a choice that cannot be saved must not look chosen.
   // They are held where they are, so the one being saved keeps its spinner;
   // what was switched off for another reason stays off when the hold ends.
-  const SETTINGS_HELD = ["audience", "capabilities", "template"];
+  const SETTINGS_HELD = ["audience", "source", "capabilities", "template"];
 
   function syncSettingsHold() {
     if (!page.root || page.tab !== "settings" || !page.app || !page.app.can_manage) return;
@@ -3137,8 +3267,45 @@
     );
   }
 
+  // Whose model provider and connectors the app's calls run on. An app that
+  // anyone can open has visitors without an account, who have none of their
+  // own: there the second choice cannot be made, and the page says why.
+  function sourceSectionHtml() {
+    const app = page.app;
+    const manage = app.manage || {};
+    const current = usesVisitorConnectors(app) ? "visitor" : "owner";
+    const open = app.visibility === "anyone";
+    const credits = manage.daily_credits === null || manage.daily_credits === undefined ? manage.default_daily_credits : manage.daily_credits;
+    const tokens = manage.daily_tokens === null || manage.daily_tokens === undefined ? manage.default_daily_tokens : manage.daily_tokens;
+    const options = CONNECTOR_SOURCES.map(function (item) {
+      const locked = open && item.value === "visitor";
+      return (
+        '<label class="portal-share-option"><input type="radio" name="app-connectors-from" value="' + item.value + '"' +
+        (item.value === current ? " checked" : "") + (locked ? " disabled" : "") + " />" +
+        "<span><strong>" + esc(tv(item.label)) + "</strong><small>" + esc(tv(item.detail)) + "</small></span></label>"
+      );
+    }).join("");
+    let note = "";
+    if (open) {
+      note = t("An app that anyone can open always uses the owner's connectors: a visitor without an account has none of their own.");
+    } else if (current === "visitor") {
+      note = t("Each person can use up to {credits} credits and {tokens} tokens a day in this app, from their own account. What the app does on its own, with nobody using it, has no account to run on and is refused.", {
+        credits: formatCredits(credits),
+        tokens: formatCount(tokens),
+      });
+    } else if (app.visibility === "private") {
+      note = t("Only the owner can open this app now, so the choice makes no difference yet. It counts once the app is shared.");
+    }
+    return (
+      '<div class="portal-overview-panel-head"><h3>' + esc(t("Whose connectors it uses")) + "</h3></div>" +
+      '<div class="portal-share-options portal-app-audience" role="radiogroup" aria-label="' + esc(t("Whose connectors it uses")) + '">' + options + "</div>" +
+      (note ? '<p class="portal-panel-note">' + esc(note) + "</p>" : "")
+    );
+  }
+
   function capabilitySectionHtml() {
     const manage = page.app.manage || {};
+    const each = usesVisitorConnectors(page.app);
     const settings = settingsState.value || {};
     const types = Array.isArray(settings.connector_types) && settings.connector_types.length ? settings.connector_types : Object.keys(CONNECTOR_NAMES);
     // The ones the Portal offers and this page has words for.
@@ -3170,7 +3337,7 @@
       const name = connectorName(type);
       return (
         '<div class="portal-app-switch-row">' +
-        '<div class="portal-app-switch-copy"><strong>' + esc(name) + "</strong><small>" + esc(tv(CAPABILITIES[type].detail)) + "</small></div>" +
+        '<div class="portal-app-switch-copy"><strong>' + esc(name) + "</strong><small>" + esc(tv(each ? CAPABILITIES[type].visitorDetail : CAPABILITIES[type].detail)) + "</small></div>" +
         '<label class="toggle-switch" aria-label="' + esc(t("Let the app use {name}", { name: name })) + '"><input type="checkbox" data-app-connector="' + esc(type) + '"' +
         (enabled.indexOf(type) >= 0 ? " checked" : "") + ' /><span class="toggle-slider"></span></label>' +
         "</div>"
@@ -3178,10 +3345,14 @@
     }).join("");
     return (
       '<div class="portal-overview-panel-head"><h3>' + esc(t("What the app may use")) + "</h3></div>" +
-      '<p class="portal-panel-note">' + esc(t("The app's Python code reaches these through the SDK, with the owner's own settings. Everything is off until it is turned on here.")) + "</p>" +
+      '<p class="portal-panel-note">' + esc(each
+        ? t("The app's Python code reaches these through the SDK, with the settings of whoever is using the app. Everything is off until it is turned on here, and each person is asked before the app may use theirs.")
+        : t("The app's Python code reaches these through the SDK, with the owner's own settings. Everything is off until it is turned on here.")) + "</p>" +
       '<div class="portal-app-switch-row">' +
       '<div class="portal-app-switch-copy"><strong>' + esc(t("Model provider")) + "</strong><small>" +
-      esc(t("Up to {credits} credits and {tokens} tokens a day, whoever the visitor is.", { credits: formatCredits(credits), tokens: formatCount(tokens) })) + "</small></div>" +
+      esc(each
+        ? t("Up to {credits} credits and {tokens} tokens a day for each person, from their own account.", { credits: formatCredits(credits), tokens: formatCount(tokens) })
+        : t("Up to {credits} credits and {tokens} tokens a day, whoever the visitor is.", { credits: formatCredits(credits), tokens: formatCount(tokens) })) + "</small></div>" +
       '<label class="toggle-switch" aria-label="' + esc(t("Let the app use the model provider")) + '"><input type="checkbox" data-app-llm' + (manage.llm_enabled ? " checked" : "") +
       ' /><span class="toggle-slider"></span></label>' +
       "</div>" +
@@ -3384,6 +3555,7 @@
     body.innerHTML =
       '<div class="portal-app-settings">' +
       '<section class="portal-panel-section" data-app-settings="audience">' + audienceSectionHtml() + "</section>" +
+      '<section class="portal-panel-section" data-app-settings="source">' + sourceSectionHtml() + "</section>" +
       '<section class="portal-panel-section" data-app-settings="capabilities">' + capabilitySectionHtml() + "</section>" +
       '<section class="portal-panel-section" data-app-settings="env">' + envSectionHtml() + "</section>" +
       '<section class="portal-panel-section" data-app-settings="token">' + tokenSectionHtml() + "</section>" +
@@ -3399,6 +3571,7 @@
       loadSettings().then(function () {
         if (!pageLive(token) || page.tab !== "settings") return;
         redrawSettingsSection("audience", audienceSectionHtml());
+        redrawSettingsSection("source", sourceSectionHtml());
         redrawSettingsSection("capabilities", capabilitySectionHtml());
       }, function () { /* the defaults stay */ });
     }
@@ -3414,7 +3587,11 @@
     const previous = app.visibility;
     const next = input.value;
     const restore = function () {
-      if (pageLive(owner.token)) redrawSettingsSection("audience", audienceSectionHtml());
+      if (!pageLive(owner.token)) return;
+      redrawSettingsSection("audience", audienceSectionHtml());
+      // Which choices the next two sections offer, and in which words, follows the audience.
+      redrawSettingsSection("source", sourceSectionHtml());
+      redrawSettingsSection("capabilities", capabilitySectionHtml());
     };
     if (next === previous) return;
     // Another action holds the page, so this choice cannot be saved now: it
@@ -3425,16 +3602,23 @@
     }
     let updated = null;
     let asked = false;
+    // A visitor without an account has no connectors of their own: an app
+    // opened to anyone goes back to its owner's, in the same save.
+    const backToOwner = next === "anyone" && usesVisitorConnectors(app);
+    const changes = backToOwner ? { visibility: next, connectors_from: "owner" } : { visibility: next };
     const save = function () {
-      return saveHeld(owner, function () { return patchApp(owner, { visibility: next }); });
+      return saveHeld(owner, function () { return patchApp(owner, changes); });
     };
     if (audienceWidens(previous, next)) {
-      // More people in: said again what their use costs the owner.
+      // More people in: said again what their use costs the owner. On an app
+      // that uses each person's own settings it costs the owner nothing.
       const warnings = [];
-      if (manage.llm_enabled) warnings.push(llmWarning());
-      const turnedOn = manage.connectors_enabled || [];
-      if (turnedOn.some(function (item) { return !isCapability(item); })) warnings.push(connectorWarning());
-      if (turnedOn.indexOf(IMAGE_ANALYSIS) >= 0) warnings.push(imageAnalysisWarning());
+      if (backToOwner) {
+        warnings.push(t("An app that anyone can open uses the owner's connectors, so {name} switches to them: a visitor without an account has none of their own.", { name: app.name }));
+      }
+      if (backToOwner || !usesVisitorConnectors(app)) {
+        ownerUseWarnings(manage).forEach(function (warning) { warnings.push(warning); });
+      }
       if (warnings.length) {
         // The dialog stays until the audience is saved, and says so when it is not.
         const confirmed = await window.showConfirm({
@@ -3468,10 +3652,60 @@
     restore();
   }
 
+  async function changeConnectorsFrom(input) {
+    const owner = page;
+    const app = owner.app;
+    const manage = app.manage || {};
+    const previous = usesVisitorConnectors(app) ? "visitor" : "owner";
+    const next = input.value === "visitor" ? "visitor" : "owner";
+    const restore = function () {
+      if (!pageLive(owner.token)) return;
+      redrawSettingsSection("source", sourceSectionHtml());
+      redrawSettingsSection("capabilities", capabilitySectionHtml());
+    };
+    if (next === previous) return;
+    // Another action holds the page: the choice is put back, as an audience is.
+    if (owner.busy) {
+      restore();
+      return;
+    }
+    let message;
+    if (next === "visitor") {
+      message =
+        t("Everyone who opens {name} is asked once to let it use their own model provider and connectors, and can use the app once they agree. From then on the app sees what their accounts may see, and their use counts against themselves, not the owner.", { name: app.name }) +
+        " " + t("What the app does on its own, with nobody using it, has no account to run on and stops working.");
+    } else {
+      message = [t("Everyone who can open {name} will use the owner's model provider and connectors from now on, without being asked.", { name: app.name })]
+        .concat(ownerUseWarnings(manage)).join(" ");
+    }
+    let updated = null;
+    // The dialog stays until the choice is saved, and says so when it is not.
+    await window.showConfirm({
+      title: next === "visitor"
+        ? t("Use each person's own connectors in {name}?", { name: app.name })
+        : t("Use the owner's connectors in {name}?", { name: app.name }),
+      message: message,
+      confirmText: t("Switch"),
+      busyText: t("Saving\u2026"),
+      action: async function () {
+        updated = await saveHeld(owner, function () { return patchApp(owner, { connectors_from: next }); });
+      },
+    });
+    if (updated && pageLive(owner.token)) {
+      toast(next === "visitor"
+        ? t("{name} now uses each person's own connectors.", { name: updated.name })
+        : t("{name} now uses the owner's connectors.", { name: updated.name }), "success");
+    }
+    restore();
+  }
+
   async function changeCapability(input) {
     const owner = page;
     const app = owner.app;
     const manage = app.manage || {};
+    // On an app that uses each person's own settings, what is switched on is
+    // asked of every visitor, and costs or shows the owner nothing.
+    const each = usesVisitorConnectors(app);
     const turnedOn = input.checked;
     const restore = function () {
       if (pageLive(owner.token)) redrawSettingsSection("capabilities", capabilitySectionHtml());
@@ -3490,6 +3724,7 @@
       changes = { llm_enabled: turnedOn };
       if (turnedOn) {
         question = { title: t("Let {name} use the model provider?", { name: app.name }), message: llmWarning(), confirmText: t("Turn on") };
+        if (each) question.message = t("Each person's use of the app then counts against their own model account. Everyone is asked again before the app may use it.");
       }
     } else if (input.hasAttribute("data-app-connector")) {
       const type = input.dataset.appConnector;
@@ -3502,6 +3737,11 @@
         // app reads: it is warned about in its own words.
         if (type === IMAGE_ANALYSIS) question.message = imageAnalysisWarning();
         if (type === HEET) question.message = heetWarning();
+        if (each) {
+          question.message = type === IMAGE_ANALYSIS
+            ? t("Images people give the app are then read with their own Image analysis connector. Everyone is asked again before the app may use it.")
+            : t("The app then reads {connector} with each person's own connector and sees what their account may see. Everyone is asked again before the app may use it.", { connector: connectorName(type) });
+        }
       }
     } else {
       const type = input.dataset.appConnectorWrite;
@@ -3514,6 +3754,7 @@
           message: t("What visitors do in the app can then change things in {connector}, with the connector's account.", { connector: connectorName(type) }),
           confirmText: t("Allow writing"),
         };
+        if (each) question.message = t("What each person does in the app can then change things in {connector}, with the account of their own connector. Everyone is asked again before the app may write.", { connector: connectorName(type) });
       }
     }
     // The other switches and choices wait from the request to its answer.
@@ -4222,6 +4463,7 @@
       // An app's page
       if ((el = hit("[data-app-tab]"))) { if (shell()) shell().openApp(page.appId, el.dataset.appTab); return; }
       if ((el = hit("[data-app-tab-open]"))) { event.preventDefault(); if (shell()) shell().openApp(page.appId, el.dataset.appTabOpen); return; }
+      if ((el = hit("[data-app-consent-withdraw]"))) { withdrawConsent(); return; }
       if ((el = hit("[data-app-lifecycle]"))) { runLifecycle(el.dataset.appLifecycle); return; }
       if ((el = hit("[data-app-deploy-latest]"))) { startDeploy({ latest: true }); return; }
       if ((el = hit("[data-app-deploy]"))) { startDeploy({}); return; }
@@ -4304,6 +4546,7 @@
       if (target.matches("#app-create-template")) { onTemplateChosen(); return; }
       if (target.matches("#app-create-version")) { drawSelectedTemplate(); syncCreateSubmit(); return; }
       if (target.matches('input[name="app-audience"]')) { changeAudience(target); return; }
+      if (target.matches('input[name="app-connectors-from"]')) { changeConnectorsFrom(target); return; }
       if (target.matches("[data-app-llm], [data-app-connector], [data-app-connector-write]")) { changeCapability(target); return; }
       if (target.matches("[data-app-usage-days]")) { page.usageDays = Number(target.value) || 30; drawUsage(); return; }
       if (target.matches("[data-app-template-toggle]")) { toggleTemplate(target); return; }

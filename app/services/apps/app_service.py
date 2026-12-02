@@ -57,6 +57,9 @@ from app.services.apps.names import (
     APP_READ_ONLY_CONNECTOR_TYPES,
     APP_ENABLED_TYPES,
     APP_VISIBILITIES,
+    APP_CONNECTORS_FROM,
+    CONNECTORS_FROM_OWNER,
+    CONNECTORS_FROM_VISITOR,
     DESIRED_RUNNING,
     DESIRED_STOPPED,
     ENV_LOADER_NAMES,
@@ -75,6 +78,7 @@ from app.services.apps.names import (
     slug_taken_error,
     slugify,
 )
+from app.services.apps import consent as app_consent
 from app.services.apps.source import AppSourceService, RepoRef, ResolvedRef, check_ref, normalize_entry_dir, source_for
 from app.services.apps.templates import is_from_template, template_pinned_error
 from app.services.apps.tokens import hash_token, new_token, new_visitor_key
@@ -193,6 +197,16 @@ def check_connector_types(value: Any, *, writable: bool = False) -> list[str]:
             raise AppValidationError(N_("{name} is not a connector an app can use."), code="connector_unknown", name=name or "(empty)")
         if name not in chosen:
             chosen.append(name)
+    return chosen
+
+
+def check_connectors_from(value: Any) -> str:
+    """``owner`` or ``visitor``: whose model provider and connectors the app's calls run on."""
+    chosen = str(value or "").strip().lower()
+    if chosen not in APP_CONNECTORS_FROM:
+        raise AppValidationError(
+            N_("Choose whose connectors the app uses: your own, or each person's own."), code="connectors_from_invalid"
+        )
     return chosen
 
 
@@ -425,6 +439,21 @@ class AppService:
         host_state.record_status(status)
         return status
 
+    def forget_remembered_access(self, app: App) -> None:
+        """Make the gateway ask the Portal about the app's visitors again, now and not in half a minute.
+
+        The host forgets what it remembered about an app whenever it is told
+        what the app is. Nothing depends on this going through: what the
+        gateway remembers runs out by itself, and the Portal decides every
+        call of the app on its own.
+        """
+        if not self.host_known(app):
+            return
+        try:
+            host_state.record_status(self.host.put_app(app.id, host_spec(self.db, app)))
+        except AppHostError:
+            logger.info("apps: the host could not be told to forget what it remembers about app %s", app.id)
+
     def update(
         self,
         app: App,
@@ -438,6 +467,7 @@ class AppService:
         llm_enabled: Any = UNSET,
         connectors_enabled: Any = UNSET,
         connectors_write: Any = UNSET,
+        connectors_from: Any = UNSET,
         daily_credits: Any = UNSET,
         daily_tokens: Any = UNSET,
     ) -> list[str]:
@@ -446,7 +476,9 @@ class AppService:
         Everything is checked before anything is changed. ``daily_credits``
         and ``daily_tokens`` are a system administrator's to set. Asking for
         ``anyone`` needs the platform switch; it takes effect when a system
-        administrator approves the app (at once when one sets it).
+        administrator approves the app (at once when one sets it). An app
+        open to anyone cannot use each visitor's own connectors: a visitor
+        without an account has none.
         """
         # 1. Check: nothing is touched until every value is known to be good.
         new: dict[str, Any] = {}
@@ -480,6 +512,17 @@ class AppService:
             for item in write_connectors
             if item in enabled_connectors and item in APP_CONNECTOR_TYPES and item not in APP_READ_ONLY_CONNECTOR_TYPES
         ]
+        if connectors_from is not UNSET:
+            new["connectors_from"] = check_connectors_from(connectors_from)
+        if (
+            new.get("visibility", app.visibility) == VISIBILITY_ANYONE
+            and new.get("connectors_from", app.connectors_from) == CONNECTORS_FROM_VISITOR
+            and ("visibility" in new or "connectors_from" in new)
+        ):
+            raise AppValidationError(
+                N_("An app that anyone can open has to use the owner's connectors: a visitor without an account has none of their own. Switch the app to the owner's connectors first, or keep it for members."),
+                code="connectors_from_anyone",
+            )
         if daily_credits is not UNSET:
             new["daily_credits"] = _check_budget(daily_credits, whole=False)
         if daily_tokens is not UNSET:
@@ -500,6 +543,7 @@ class AppService:
             "llm_enabled",
             "connectors_enabled",
             "connectors_write",
+            "connectors_from",
             "daily_credits",
             "daily_tokens",
         ):
@@ -513,6 +557,14 @@ class AppService:
             setattr(app, field_name, new[field_name])
             changed.append(field_name)
             spec_changed = spec_changed or field_name == "name"
+        # Whose connectors the app uses changed, or an app that uses each
+        # visitor's own now asks them for something else: the host is told,
+        # which makes the gateway ask the Portal about every visitor again
+        # (it would otherwise go on for half a minute with what it remembers,
+        # a grant the visitor no longer has or one they have not been given).
+        asks = {"llm_enabled", "connectors_enabled", "connectors_write"}
+        if "connectors_from" in changed or (app.connectors_from == CONNECTORS_FROM_VISITOR and asks & set(changed)):
+            spec_changed = True
         if "visibility" in new and new["visibility"] != app.visibility:
             previous = app.visibility
             app.visibility = new["visibility"]
@@ -603,7 +655,9 @@ class AppService:
         if purge_data:
             app.data_purged_at = app.deleted_at
             self.db.add(app)
-            self.db.commit()
+        # What members allowed the app to use of theirs ends with the app.
+        app_consent.forget_app(self.db, app.id)
+        self.db.commit()
         self.db.refresh(app)
         host_state.forget(app.id)
         audit.record_app_event(
@@ -737,7 +791,9 @@ class AppService:
         The app spends its owner's model provider and reads its owner's
         connectors, so the new owner starts with both switched off and with
         a new token: nothing the previous owner knew or enabled reaches the
-        new owner's accounts.
+        new owner's accounts. An app that used each visitor's own settings
+        goes back to its owner's, and what its visitors allowed is dropped:
+        they agreed with the previous owner.
         """
         if new_owner is None or not is_member_active(self.db, new_owner):
             raise AppValidationError(N_("The new owner must be a member with access to the Portal."), code="owner_invalid")
@@ -753,6 +809,8 @@ class AppService:
         app.llm_enabled = False
         app.connectors_enabled = []
         app.connectors_write = []
+        app.connectors_from = CONNECTORS_FROM_OWNER
+        app_consent.forget_app(self.db, app.id)
         self._push_spec(app)
         self.db.add(app)
         self.db.commit()

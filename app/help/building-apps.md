@@ -142,11 +142,46 @@ one stops working at once and the app restarts with the new one.
 effect once an administrator approved the app; until then every member can
 open it.
 
+## Whose connectors it uses
+
+Under **Settings**, beside the audience, you choose once for the whole app
+whose model provider and connectors its calls run on:
+
+| Choice | What it means |
+|---|---|
+| The owner's | everyone who opens the app uses yours: they see what your accounts may see, and their use counts against you; the default |
+| Each person's own | everyone uses their own: they see only what their own accounts may see, and their use counts against themselves |
+
+With **Each person's own**:
+
+- The first time somebody opens the app, a page of the Portal lists what you
+  turned on for it and asks whether the app may use theirs. They get in once
+  they allow it, and can take that back on the app's page in the Portal.
+  Turn on one more connector, or allow writing, and everyone is asked again.
+- The daily limit of credits and tokens holds for each person apart.
+- Somebody who has not set up one of the connectors is told so, with a link
+  to their own **Connectors** page. Show the SDK's `user_message` when a
+  call fails and link its `help_url`, and your app says the right thing
+  whichever choice you made.
+- Pass the visitor on with every SDK call you make for a person
+  (`visitor=`): that is how the Portal knows whose settings to use. A call
+  that names nobody is refused.
+- What the app does on its own (at start-up, on a timer) has nobody to run
+  as and is refused. An app that needs that keeps **The owner's**.
+
+An app open to **Anyone** always uses the owner's: a visitor without an
+account has no connectors of their own. On your own machine
+(`efp-app dev`) there is nobody to ask, so calls run on your own settings
+whichever choice the app has.
+
 ## What the app may use of yours
 
 An app's code can call your model provider and your connectors through the
 SDK, and have images read through your Image analysis connector. All of it
-is off until you turn it on under **Settings**, and each asks you first:
+is off until you turn it on under **Settings**, and each asks you first.
+What follows describes an app that uses **The owner's** connectors; with
+**Each person's own** the same switches decide what each person is asked to
+allow, and nothing is spent or read on your behalf:
 
 - **Model provider.** *Visitors' use of this app consumes your Copilot and
   may slow down your own chats.* Every call runs on your own model provider,

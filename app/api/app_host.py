@@ -7,6 +7,9 @@ is off. Errors use the contract's envelope: ``{"error": {"code", "message"}}``.
 
 - ``POST /handoff/redeem``: turn the one-time code of a launch into the app and the member.
 - ``POST /access/check``: whether a member may (still) open an app.
+  Both carry the member's grant when the app uses each visitor's own settings
+  (app/services/apps/visitor_grant.py), and the check says ``consent_required``
+  for a member who has not allowed such an app to use theirs.
 - ``GET  /apps``: the desired state, read when the host boots.
 - ``POST /metrics/ingest``: traffic counters, every app's status, the host's own figures.
 - ``POST /events``: something happened to an app (it crashed, was killed, went idle ...).
@@ -35,7 +38,9 @@ from app.models.app import App
 from app.models.user import User
 from app.repositories.app_repo import AppRepository, AppTrafficRepository
 from app.repositories.user_repo import UserRepository
+from app.services.apps import consent as app_consent
 from app.services.apps import settings as apps_settings
+from app.services.apps import visitor_grant
 from app.services.apps.access import (
     HANDOFF_APP_CENTER,
     app_enabled,
@@ -51,6 +56,7 @@ from app.services.apps.audit import record_host_event
 from app.services.apps.error_events import record_host_crash
 from app.services.apps.host_spec import desired_app
 from app.services.apps.host_state import host_state
+from app.services.apps.names import CONNECTORS_FROM_VISITOR, connectors_from
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +64,7 @@ REASON_NO_ACCESS = "no_access"
 REASON_USER_INACTIVE = "user_inactive"
 REASON_APP_DISABLED = "app_disabled"
 REASON_APP_NOT_FOUND = "app_not_found"
+REASON_CONSENT_REQUIRED = "consent_required"
 
 EVENT_KIND_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 EVENT_DETAIL_MAX_CHARS = 16000
@@ -150,6 +157,17 @@ def _parse_timestamp(value: Any) -> Optional[datetime]:
     return parsed
 
 
+def grant_for(app: App, user: User) -> Optional[str]:
+    """The member's grant on an app that uses each visitor's own settings; None on any other app.
+
+    The caller has made sure the member may open the app and, where it is
+    needed, allows it to use their settings.
+    """
+    if connectors_from(app) != CONNECTORS_FROM_VISITOR:
+        return None
+    return visitor_grant.issue(app.id, user.id)
+
+
 # --- 5.1 ---------------------------------------------------------------------------
 
 
@@ -163,12 +181,20 @@ def redeem_handoff(payload: Any = Body(default=None), db: Session = Depends(get_
         # The app center: the code names a member and no app.
         if user is None or not is_member_active(db, user):
             raise HostApiError("invalid_code", "The code is not valid: it was used already, it expired, or it never existed.", 400)
-        return {"app_id": None, "slug": None, "user": user_payload(db, user)}
+        return {"app_id": None, "slug": None, "user": user_payload(db, user), "grant": None}
     app = AppRepository(db).get_by_id(grant.app_id)
-    # A minute is long enough for the member or the app to have changed.
-    if app is None or user is None or not is_member_active(db, user) or not can_open(user, app, db):
+    # A minute is long enough for the member or the app to have changed: the
+    # owner may have chosen each visitor's own settings in it, or switched on
+    # one more connector, and then the member has to be asked first.
+    if (
+        app is None
+        or user is None
+        or not is_member_active(db, user)
+        or not can_open(user, app, db)
+        or app_consent.needs_consent(db, app, user)
+    ):
         raise HostApiError("invalid_code", "The code is not valid: it was used already, it expired, or it never existed.", 400)
-    return {"app_id": app.id, "slug": app.slug, "user": user_payload(db, user)}
+    return {"app_id": app.id, "slug": app.slug, "user": user_payload(db, user), "grant": grant_for(app, user)}
 
 
 # --- 5.2 ---------------------------------------------------------------------------
@@ -183,7 +209,7 @@ def check_access(payload: Any = Body(default=None), db: Session = Depends(get_db
         raise HostApiError("invalid_request", "app_id and user_id are required.", 400)
 
     user = UserRepository(db).get_by_id(user_id)
-    answer: dict[str, Any] = {"allowed": False, "reason": None}
+    answer: dict[str, Any] = {"allowed": False, "reason": None, "grant": None}
     if user is not None:
         answer["user"] = user_payload(db, user)
     app = AppRepository(db).get_by_id(app_id.strip())
@@ -195,8 +221,13 @@ def check_access(payload: Any = Body(default=None), db: Session = Depends(get_db
         answer["reason"] = REASON_APP_DISABLED
     elif not can_open(user, app, db):
         answer["reason"] = REASON_NO_ACCESS
+    elif app_consent.needs_consent(db, app, user):
+        # May open it, and has not said yet that it may use their own
+        # settings: the gateway sends them to the launch page, which asks.
+        answer["reason"] = REASON_CONSENT_REQUIRED
     else:
         answer["allowed"] = True
+        answer["grant"] = grant_for(app, user)
     return answer
 
 
@@ -348,6 +379,7 @@ def catalog(payload: Any = Body(default=None), db: Session = Depends(get_db)):
                 "description": app.description or "",
                 "type": app.type,
                 "visibility": effective_visibility(app),
+                "connectors_from": connectors_from(app),
                 "mine": app.owner_user_id == user.id,
                 "owner": {
                     "username": str(owner.username) if owner is not None else "",

@@ -1,8 +1,10 @@
 """``app_executions``: one row per SDK call an app was allowed to make.
 
 A model completion (``kind = "llm"``) or a connector request (``kind =
-"connector"``), with what it used, how it ended, where it came from and which
-member the app said caused it. An image call (docs/CONTRACTS.md section 9.4)
+"connector"``), with what it used, how it ended, where it came from, which
+member the app said caused it and, on an app that uses each visitor's own
+settings, whose model provider or connector it ran on (``billed_user_id``;
+empty means the owner's). An image call (docs/CONTRACTS.md section 9.4)
 is a model call: ``kind = "llm"`` with ``connector_type = "image_analysis"``,
 so everything that counts model calls counts it, and nothing that reads
 ``connector_type`` does (those readers all ask for ``kind = "connector"``).
@@ -69,6 +71,7 @@ def record_execution(
     kind: str,
     status: str,
     visitor_user_id: Optional[int] = None,
+    billed_user_id: Optional[int] = None,
     model: Optional[str] = None,
     connector_type: Optional[str] = None,
     input_tokens: Any = 0,
@@ -84,6 +87,7 @@ def record_execution(
             app_id=str(app_id),
             owner_user_id=int(owner_user_id),
             visitor_user_id=int(visitor_user_id) if visitor_user_id is not None else None,
+            billed_user_id=int(billed_user_id) if billed_user_id is not None else None,
             kind=str(kind)[:16],
             model=str(model)[:128] if model else None,
             connector_type=str(connector_type)[:32] if connector_type else None,

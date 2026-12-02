@@ -439,10 +439,10 @@ def test_the_other_switches_wait_while_one_is_saved():
     assert 'section.querySelectorAll("input")' in hold
     assert hold.index("if (!input.disabled) {") < hold.index('input.dataset.appHeld = "1";')
     assert "} else if (input.dataset.appHeld) {" in hold and "delete input.dataset.appHeld;" in hold
-    assert 'const SETTINGS_HELD = ["audience", "capabilities", "template"];' in APPS
+    assert 'const SETTINGS_HELD = ["audience", "source", "capabilities", "template"];' in APPS
     # A section drawn again while the page is held is held like the rest.
     assert "if (SETTINGS_HELD.indexOf(name) >= 0) syncSettingsHold();" in _function(APPS, "redrawSettingsSection")
-    for name in ("changeAudience", "changeCapability", "toggleTemplate"):
+    for name in ("changeAudience", "changeConnectorsFrom", "changeCapability", "toggleTemplate"):
         body = _function(APPS, name)
         assert "saveHeld(owner, function () {" in body, name
         # A change that arrives while the page is held is put back, not left looking made.

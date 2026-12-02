@@ -22,6 +22,12 @@ to sign in comes back here without it and takes that one extra step.
 ``/apps/launch`` without a slug is the same hand-off for the app center, the
 page at the root of the apps address that lists what a member may open.
 
+An app that works with each visitor's own model provider and connectors asks
+the member first (app/services/apps/consent.py): instead of the code they get
+a page that lists what the app would use of theirs, and the code follows
+once they allow it (``POST /apps/launch/{slug}/consent``). The gateway sends
+a member here again whenever the app asks for more than they allowed.
+
 Also here: ``/app/admin/apps/panel``, the frame of Administration > Apps (the
 rows come from the API, drawn by ``static/js/apps.js``).
 """
@@ -30,9 +36,11 @@ from __future__ import annotations
 
 import logging
 import re
-from urllib.parse import quote
+from typing import Any
+from urllib.parse import parse_qs, quote
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app import web as portal_web
@@ -40,6 +48,8 @@ from app.db import SessionLocal
 from app.i18n import N_, t
 from app.models.user import User
 from app.repositories.app_repo import AppRepository
+from app.services.apps import budget as app_budget
+from app.services.apps import consent as app_consent
 from app.services.apps import settings as apps_settings
 from app.services.apps.access import HANDOFF_APP_CENTER, can_open, display_name_of, handoff_codes, safe_app_next
 from app.services.authorization import is_system_admin
@@ -51,6 +61,11 @@ router = APIRouter(tags=["apps-pages"])
 LAUNCH_PATH_PREFIX = "/apps/launch/"
 CENTER_LAUNCH_PATH = "/apps/launch"
 NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+# The permission page is never drawn inside another page: a frame around it
+# could put its button under whatever the member thinks they are clicking.
+NO_FRAMES = {"Content-Security-Policy": "frame-ancestors 'none'", "X-Frame-Options": "DENY"}
+# The form of the permission page is three short fields.
+CONSENT_FORM_MAX_BYTES = 16 * 1024
 
 # What the app host sends as ``state`` (docs/CONTRACTS.md, section 6.3).
 _HANDOFF_STATE = re.compile(r"[A-Za-z0-9_-]{22,64}")
@@ -88,8 +103,46 @@ def _redirect(url: str) -> RedirectResponse:
 
 def handoff_state(request: Request) -> str:
     """The state of the hand-off the app host started in this browser, or "" when the request carries none."""
-    value = request.query_params.get("state") or ""
-    return value if _HANDOFF_STATE.fullmatch(value) else ""
+    return _checked_state(request.query_params.get("state"))
+
+
+def _checked_state(value: Any) -> str:
+    text = value if isinstance(value, str) else ""
+    return text if _HANDOFF_STATE.fullmatch(text) else ""
+
+
+def _consent_page(request: Request, db, app, user, next_path: str, state: str, *, stale: bool = False) -> Response:
+    """The page that asks a member whether the app may use their own model provider and connectors."""
+    owner = db.get(User, app.owner_user_id)
+    daily_credits, daily_tokens = app_budget.limits(app)
+    base = apps_settings.public_base_url()
+    return portal_web.templates.TemplateResponse(
+        "app_consent.html",
+        {
+            "request": request,
+            "title": t("Let {app} use your connectors?", app=app.name),
+            "app_name": app.name,
+            "owner_name": display_name_of(owner) if owner is not None else t("a member"),
+            "username": display_name_of(user),
+            "items": app_consent.asked_items(db, app, user),
+            "daily_credits": f"{daily_credits:g}",
+            "daily_tokens": f"{daily_tokens:,}",
+            "action": f"{LAUNCH_PATH_PREFIX}{app.slug}/consent",
+            "next_path": next_path,
+            "state": state,
+            "form_token": app_consent.form_token(app, user),
+            "leave_url": f"{base}/" if base else "/app",
+            "stale": stale,
+        },
+        status_code=200,
+        headers={**NO_STORE, **NO_FRAMES},
+    )
+
+
+def _hand_off(app, user, base: str, next_path: str, state: str) -> RedirectResponse:
+    """Send the member back to the app host with a one-time code (docs/CONTRACTS.md, section 6.3, step 2)."""
+    code = handoff_codes.issue(app.id, user.id)
+    return _redirect(f"{base}/_efp/callback?code={quote(code, safe='')}&next={quote(next_path, safe='')}&state={state}")
 
 
 @router.get("/app/admin/apps/panel", response_class=HTMLResponse)
@@ -175,7 +228,78 @@ def launch_app(request: Request, slug: str):
         if not state:
             # The app's address starts the hand-off, bound to the browser that asks.
             return _redirect(f"{base}{next_path}")
-        code = handoff_codes.issue(app.id, user.id)
-        return _redirect(f"{base}/_efp/callback?code={quote(code, safe='')}&next={quote(next_path, safe='')}&state={state}")
+        if app_consent.needs_consent(db, app, user):
+            return _consent_page(request, db, app, user, next_path, state)
+        return _hand_off(app, user, base, next_path, state)
     finally:
         db.close()
+
+
+def _first(fields: dict[str, list[str]], name: str) -> str:
+    values = fields.get(name) or [""]
+    return values[0]
+
+
+def _allow(request: Request, slug: str, fields: dict[str, list[str]]) -> Response:
+    """The answer to the permission page's form: store the permission, then the same hand-off a launch ends in."""
+    db = SessionLocal()
+    try:
+        app = AppRepository(db).get_by_slug(slug)
+        if app is None:
+            return _page(request, PAGE_MISSING, 404)
+        next_path = safe_app_next(app.slug, _first(fields, "next"))
+        user, reason = portal_web._session_user_access(request)
+        if reason is not None and reason in portal_web.ACCESS_DENIED_REASONS:
+            return portal_web._redirect_to_unauthorized()
+        if user is None or reason is not None:
+            # The session ended while the page was open: sign in, and the launch page asks again.
+            sign_in = "/login/sso" if portal_web.sso_enabled() else "/login"
+            return _redirect(f"{sign_in}?next={quote(launch_path(app.slug, next_path), safe='')}")
+        if not can_open(user, app, db):
+            owner = db.get(User, app.owner_user_id)
+            return _page(
+                request,
+                PAGE_DENIED,
+                403,
+                app_name=app.name,
+                owner_name=display_name_of(owner) if owner is not None else t("a member"),
+                username=display_name_of(user),
+            )
+        base = apps_settings.public_base_url()
+        if not base:
+            return _page(request, PAGE_UNAVAILABLE, 503)
+        state = _checked_state(_first(fields, "state"))
+        if app_consent.needs_consent(db, app, user):
+            if not app_consent.form_token_matches(_first(fields, "token"), app, user):
+                # Not the form this member was shown for what the app asks for
+                # now (the page is an hour old, or the owner switched something
+                # on meanwhile): nothing is stored, and the page is drawn again.
+                return _consent_page(request, db, app, user, next_path, state, stale=True)
+            app_consent.give(db, app, user)
+            logger.info("apps: member %s allowed app %s to use their own settings", user.id, app.id)
+        if not state:
+            return _redirect(f"{base}{next_path}")
+        return _hand_off(app, user, base, next_path, state)
+    finally:
+        db.close()
+
+
+@router.post("/apps/launch/{slug}/consent", response_class=HTMLResponse)
+async def allow_app(request: Request, slug: str):
+    """The member allows the app to use their own model provider and connectors.
+
+    Reached only by the form of the permission page: a post from a page of
+    another origin is refused before it gets here
+    (app/security/origin_guard.py), and one without the value that page was
+    drawn with stores nothing.
+    """
+    if not apps_settings.apps_enabled():
+        return _page(request, PAGE_MISSING, 404)
+    body = await request.body()
+    if len(body) > CONSENT_FORM_MAX_BYTES:
+        raise HTTPException(status_code=413, detail=N_("Request too large"))
+    try:
+        fields = parse_qs(body.decode("utf-8"), keep_blank_values=True, max_num_fields=10)
+    except (UnicodeDecodeError, ValueError):
+        fields = {}
+    return await run_in_threadpool(_allow, request, slug, fields)

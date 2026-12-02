@@ -189,10 +189,13 @@ class UsageRollupService:
 
         A day without such calls is left as it is: its rows, if it has any,
         were built before the calls were pruned and are all that is left of them.
+        A call counts for the member whose model provider it ran on: the
+        app's owner, or the member who was using an app that works with each
+        visitor's own settings.
         """
         rows = self.db.execute(
             select(
-                AppExecution.owner_user_id,
+                AppExecution.billed_to().label("user_id"),
                 AppExecution.app_id,
                 AppExecution.model,
                 AppExecution.status,
@@ -210,7 +213,7 @@ class UsageRollupService:
             return 0
         buckets: dict[tuple, _Bucket] = defaultdict(_Bucket)
         for row in rows:
-            bucket = buckets[(int(row.owner_user_id or 0), str(row.app_id or ""), str(row.model or "")[:128])]
+            bucket = buckets[(int(row.user_id or 0), str(row.app_id or ""), str(row.model or "")[:128])]
             bucket.executions += 1
             status = str(row.status or "").lower()
             if status == "succeeded":
@@ -553,7 +556,7 @@ class UsageRollupService:
         app_calls = self.db.execute(
             select(AppExecution, User.username, App.name)
             .select_from(AppExecution)
-            .outerjoin(User, User.id == AppExecution.owner_user_id)
+            .outerjoin(User, User.id == AppExecution.billed_to())
             .outerjoin(App, App.id == AppExecution.app_id)
             .where(AppExecution.kind == APP_EXECUTION_KIND_LLM, AppExecution.created_at >= start)
             .order_by(AppExecution.created_at.desc())
@@ -567,7 +570,7 @@ class UsageRollupService:
                     "created_at": call.created_at.isoformat(sep=" ", timespec="seconds") if call.created_at else "",
                     "execution_id": "app-%s" % call.id,
                     "username": username or "",
-                    "user_id": call.owner_user_id or "",
+                    "user_id": call.billed_user_id or call.owner_user_id or "",
                     "agent": app_name or call.app_id,
                     "kind": APP_LLM_KIND,
                     "status": call.status,

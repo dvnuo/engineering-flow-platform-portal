@@ -63,6 +63,27 @@ def has_capability(enabled: object, capability: str) -> bool:
     """Whether ``capability`` (one of ``APP_CAPABILITY_TYPES``) is turned on in an app's list."""
     return capability in APP_CAPABILITY_TYPES and capability in (enabled if isinstance(enabled, (list, tuple)) else [])
 
+# Whose model provider and connectors an app's calls run on
+# (``apps.connectors_from``): the owner's, or those of the member who is using
+# the app. One choice for the whole app, made beside who may open it; an app
+# open to anyone is always the owner's, since a visitor without an account
+# has no settings of their own.
+CONNECTORS_FROM_OWNER = "owner"
+CONNECTORS_FROM_VISITOR = "visitor"
+APP_CONNECTORS_FROM = (CONNECTORS_FROM_OWNER, CONNECTORS_FROM_VISITOR)
+
+
+def connectors_from(app: object) -> str:
+    """``owner`` or ``visitor``: whose settings the app's calls run on, as it is in force.
+
+    An app open to anyone is the owner's whatever is stored.
+    """
+    if str(getattr(app, "visibility", "") or "") == VISIBILITY_ANYONE:
+        return CONNECTORS_FROM_OWNER
+    stored = str(getattr(app, "connectors_from", "") or "").strip().lower()
+    return CONNECTORS_FROM_VISITOR if stored == CONNECTORS_FROM_VISITOR else CONNECTORS_FROM_OWNER
+
+
 # Why an app is disabled when nobody took it down: its owner lost access.
 DISABLED_OWNER_INACTIVE = "owner_inactive"
 

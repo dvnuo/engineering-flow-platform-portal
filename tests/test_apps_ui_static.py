@@ -409,9 +409,13 @@ def test_the_three_warnings_are_said_at_the_moment_of_the_action():
     assert capability.count("return save();") == 1 and capability.count("await save();") == 1
 
     audience = _extract_js_function(APPS_JS, "changeAudience")
-    # Letting more people in repeats what their use costs the owner.
+    # Letting more people in repeats what their use costs the owner: one
+    # sentence for each thing that is on, made in one place. An app that uses
+    # each person's own settings costs the owner nothing, and says nothing.
     assert "if (audienceWidens(previous, next)) {" in audience
-    assert "if (manage.llm_enabled) warnings.push(llmWarning());" in audience
+    assert "if (backToOwner || !usesVisitorConnectors(app)) {" in audience
+    assert "ownerUseWarnings(manage).forEach(function (warning) { warnings.push(warning); });" in audience
+    assert "if (manage.llm_enabled) warnings.push(llmWarning());" in _extract_js_function(APPS_JS, "ownerUseWarnings")
     # With a warning to give, the audience is saved by the dialog and by nothing else.
     assert "action: async function () { updated = await save(); }," in audience
     assert audience.count("await save()") == 2
@@ -434,16 +438,17 @@ def test_image_analysis_has_a_warning_of_its_own_at_the_same_moments():
     assert "changes = { connectors_enabled: enabled };" in connector_branch
     assert "image_analysis" not in capability.replace("IMAGE_ANALYSIS", "")
 
-    audience = _extract_js_function(APPS_JS, "changeAudience")
-    assert "if (turnedOn.indexOf(IMAGE_ANALYSIS) >= 0) warnings.push(imageAnalysisWarning());" in audience
+    warnings = _extract_js_function(APPS_JS, "ownerUseWarnings")
+    assert "if (turnedOn.indexOf(IMAGE_ANALYSIS) >= 0) warnings.push(imageAnalysisWarning());" in warnings
     # With image analysis alone turned on, "these systems" is not what the owner is reminded of.
-    assert "if (turnedOn.some(function (item) { return !isCapability(item); })) warnings.push(connectorWarning());" in audience
+    assert "if (turnedOn.some(function (item) { return !isCapability(item); })) warnings.push(connectorWarning());" in warnings
 
     # One switch, drawn after the connectors' rows, and no "May write" box of its own.
     section = _extract_js_function(APPS_JS, "capabilitySectionHtml")
     rows = section.split("capabilities.map(function (type) {", 1)[1].split('}).join("");', 1)[0]
     assert 'data-app-connector="' in rows and "data-app-connector-write" not in rows
-    assert "tv(CAPABILITIES[type].detail)" in rows
+    # In the owner's words, or in those of an app that uses each person's own connector.
+    assert "tv(each ? CAPABILITIES[type].visitorDetail : CAPABILITIES[type].detail)" in rows
     assert f'detail: N_("{IMAGE_ANALYSIS_DETAIL}")' in APPS_JS
 
 

@@ -29,6 +29,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    func,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -107,6 +108,9 @@ class App(Base):
     # and the connector types it may write to.
     connectors_enabled: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     connectors_write: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    # Whose model provider and connectors the app's calls run on: "owner", or
+    # "visitor" for those of the member who is using it (app/services/apps/names.py).
+    connectors_from: Mapped[str] = mapped_column(String(16), nullable=False, default="owner", server_default="owner")
     # The owner's own environment variables: a JSON object of strings.
     env_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
     is_template: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -202,7 +206,10 @@ class AppExecution(Base):
     What the daily budget is counted from and what the usage pages read.
     ``visitor_user_id`` is the member the app said caused the call (None for
     an anonymous visitor or the app's own work); ``source`` is where the call
-    came from (``cluster`` or ``external``).
+    came from (``cluster`` or ``external``). ``billed_user_id`` is the member
+    whose model provider or connector the call ran on when that is not the
+    owner (an app that uses each visitor's own settings); None means the
+    owner. ``billed_to`` reads it as a column.
     """
 
     __tablename__ = "app_executions"
@@ -215,6 +222,7 @@ class AppExecution(Base):
     app_id: Mapped[str] = mapped_column(String(36), nullable=False)
     owner_user_id: Mapped[int] = mapped_column(Integer, nullable=False)
     visitor_user_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    billed_user_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     # "llm" or "connector".
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
     model: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
@@ -228,6 +236,41 @@ class AppExecution(Base):
     source: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
     duration_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
+
+    @classmethod
+    def billed_to(cls):
+        """The member whose settings a call ran on, as a column to group or filter by."""
+        return func.coalesce(cls.billed_user_id, cls.owner_user_id)
+
+
+class AppConsent(Base):
+    """A member's permission for one app to use their own model provider and connectors.
+
+    Asked for on the launch page of an app that uses each visitor's own
+    settings (app/services/apps/consent.py). ``scope_json`` is what the page
+    listed when the member agreed: ``{"llm": bool, "uses": [...], "write":
+    [...]}``. The permission covers the app while it asks for no more than
+    that and while ``owner_user_id`` is still its owner; the member can take
+    it back at any time, which removes the row.
+    """
+
+    __tablename__ = "app_consents"
+    __table_args__ = (
+        UniqueConstraint("app_id", "user_id", name="uq_app_consents_app_user"),
+        Index("ix_app_consents_user_id", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    app_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    user_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    owner_user_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    scope_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    @property
+    def scope(self) -> dict:
+        return _json_object(self.scope_json)
 
 
 class AppTrafficDaily(Base):
