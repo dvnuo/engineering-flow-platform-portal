@@ -18,6 +18,7 @@ from app.models.error_event import ErrorEvent
 from app.models.app import (
     App,
     AppAuditEvent,
+    AppConsent,
     AppExecution,
     AppRelease,
     AppTemplateVersion,
@@ -28,6 +29,7 @@ from app.models.app import (
 __all__ = [
     "App",
     "AppAuditEvent",
+    "AppConsent",
     "AppExecution",
     "AppRelease",
     "AppTemplateVersion",

@@ -32,6 +32,7 @@ REQUIRED_PORTAL_TABLES = (
     "app_traffic_daily",
     "app_visits",
     "app_audit_events",
+    "app_consents",
 )
 
 

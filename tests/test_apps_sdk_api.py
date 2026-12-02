@@ -459,13 +459,14 @@ def test_app_describes_the_app_and_what_it_may_use(sdk):
         "name": "Mind map",
         "url": "https://app.example.com/mindmap/",
         "owner": {"id": sdk.owner.id, "username": "owner", "display_name": "Olive", "group_id": sdk.owner.group_id, "group_name": "QA"},
+        "connectors_from": "owner",
         "llm": {"enabled": True, "default_model": "gpt-6-sol", "models": models},
         "connectors": [{"type": "jira", "write": False}, {"type": "github", "write": True}],
         # Not turned on for this app: the limits are told all the same (section 9.1).
         "image_analysis": {"enabled": False, "model": None, "max_images": 4, "max_image_bytes": 5242880, "max_total_bytes": 20971520},
         "budget": {"daily_credits": 50.0, "used_credits": 1.2, "daily_tokens": 2000000, "used_tokens": 3400},
     }
-    assert list(body) == ["id", "slug", "name", "url", "owner", "llm", "connectors", "image_analysis", "budget"]
+    assert list(body) == ["id", "slug", "name", "url", "owner", "connectors_from", "llm", "connectors", "image_analysis", "budget"]
     assert "gpt-6-sol" in models and not [model for model in models if "auto" in model]
     # Nothing an app must not see.
     assert sdk.token not in response.text and GITHUB_TOKEN not in response.text and CONNECTOR_TOKEN not in response.text

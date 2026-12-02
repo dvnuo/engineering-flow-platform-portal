@@ -6,16 +6,32 @@ a page in a browser cannot call it. Reachable from the cluster and through
 the Portal's public address.
 
 - ``GET  /app``                        the app, and what it may use.
-- ``POST /llm/complete``               a text completion on the owner's model provider.
-- ``GET  /connectors``                 the owner's connectors the app may call.
+- ``POST /llm/complete``               a text completion on a model provider.
+- ``GET  /connectors``                 the connectors the app may call.
 - ``POST /connectors/{type}/request``  one HTTP request to one of them.
-- ``POST /images/inspect``             a question about images, on the owner's Image analysis connector.
+- ``POST /images/inspect``             a question about images, on an Image analysis connector.
+
+Whose model provider and connectors those are is the owner's choice for the
+whole app (``apps.connectors_from``, section 9.5): the owner's own, or those
+of the member who is using the app. In the second case a call says whom it
+is for with the grant in its visitor header, which only the Portal can make
+(app/services/apps/visitor_grant.py); the member must still be allowed to
+open the app and must have allowed it to use their settings
+(app/services/apps/consent.py), both asked on every call. A call that shows
+nobody is refused (``visitor_required``) rather than run on the owner's
+settings, with one exception: a developer's own machine, where there is no
+gateway to bring a grant and the SDK says so (``X-EFP-Run-As: owner``). The
+two reads, ``GET /app`` and ``GET /connectors``, describe the owner's
+settings when they are shown nobody.
 
 Every failure, a malformed body and an unknown path below the prefix
-included, answers ``{"error": {"code", "message"}}``; every route answers 404
-while ``APPS_ENABLED`` is off. Each call is checked in this order: the token
-(``invalid_token``), the app (``app_disabled``), the app's rate
-(``rate_limited``), then what the route itself asks for.
+included, answers ``{"error": {"code", "message"}}``; a failure the person
+using the app can do something about also carries ``user_message``, a
+sentence written for them, and sometimes ``help_url``, the page of the Portal
+where they fix it. Every route answers 404 while ``APPS_ENABLED`` is off.
+Each call is checked in this order: the token (``invalid_token``), the app
+(``app_disabled``), the app's rate (``rate_limited``), then what the route
+itself asks for.
 
 A call the app was allowed to make leaves one ``app_executions`` row, however
 it ended (app/services/apps/executions.py); a call refused at one of the gates
@@ -61,9 +77,11 @@ from app.services.app_sdk import connector_proxy, image_analysis, llm_gateway
 from app.services.app_sdk.connector_proxy import ConnectorProxyError
 from app.services.app_sdk.llm_types import LlmGatewayError
 from app.services.apps import budget as app_budget
+from app.services.apps import consent as app_consent
 from app.services.apps import settings as apps_settings
 from app.services.apps import tokens as app_tokens
-from app.services.apps.access import app_enabled, user_payload
+from app.services.apps import visitor_grant
+from app.services.apps.access import app_enabled, can_open, is_member_active, user_payload
 from app.services.apps.executions import (
     ERROR_CLIENT_CLOSED,
     STATUS_CANCELLED,
@@ -76,12 +94,14 @@ from app.services.apps.names import (
     APP_CONNECTOR_TYPES,
     APP_IMAGE_ANALYSIS,
     APP_READ_ONLY_CONNECTOR_TYPES,
+    CONNECTORS_FROM_VISITOR,
     DISABLED_OWNER_INACTIVE,
+    connectors_from,
     has_capability,
 )
 from app.services.apps.rate_limit import sdk_rate_limiter
 from app.services.apps.visitor import HEADER as VISITOR_HEADER
-from app.services.apps.visitor import visitor_user_id
+from app.services.apps.visitor import carried_grant, visitor_user_id
 from app.services.runtime_profile_service import RuntimeProfileService
 
 logger = logging.getLogger(__name__)
@@ -91,7 +111,23 @@ SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 LOG_PATH_LIMIT = 200
 ERROR_INTERNAL = "internal_error"
 
+# What a developer's machine sends with every call: there is no gateway
+# there, so no grant, and a call for "nobody" runs on the owner's settings.
+RUN_AS_HEADER = "X-EFP-Run-As"
+RUN_AS_OWNER = "owner"
+
+# The failures of an app that uses each visitor's own settings.
+VISITOR_REQUIRED = "visitor_required"
+VISITOR_CONSENT_REQUIRED = "visitor_consent_required"
+VISITOR_SETUP_REQUIRED = "visitor_setup_required"
+# Failures that are the settings' to put right. On the owner's settings the
+# owner does that; on a visitor's own, the visitor (``visitor_setup_required``).
+SETUP_CODES = frozenset({"provider_auth_failed", "connector_not_configured"})
+
 _LOG_UNSAFE = re.compile(r"[^\x21-\x7e]")
+# The services behind this API say "the owner" for whoever's settings they
+# were given (app/services/app_sdk/).
+_THE_OWNER = re.compile(r"\b([Tt])he owner\b")
 
 
 # --- errors --------------------------------------------------------------------------
@@ -100,21 +136,51 @@ _LOG_UNSAFE = re.compile(r"[^\x21-\x7e]")
 class SdkApiError(Exception):
     """A failure of the SDK API: a code and a status of docs/CONTRACTS.md section 9."""
 
-    def __init__(self, code: str, message: str, status_code: int, *, retry_after: Optional[int] = None) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        status_code: int,
+        *,
+        retry_after: Optional[int] = None,
+        user_message: Optional[str] = None,
+        help_url: Optional[str] = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.status_code = status_code
         self.retry_after = retry_after
+        # A sentence for the person using the app, and where in the Portal they put it right.
+        self.user_message = user_message
+        self.help_url = help_url
+
+    def as_error(self) -> dict:
+        """The ``error`` object of the envelope, and of a streamed error event."""
+        error = {"code": self.code, "message": self.message}
+        if self.user_message:
+            error["user_message"] = self.user_message
+        if self.help_url:
+            error["help_url"] = self.help_url
+        return error
 
 
-def _envelope(code: str, message: str, status_code: int, *, retry_after: Optional[int] = None) -> JSONResponse:
+def _envelope(
+    code: str,
+    message: str,
+    status_code: int,
+    *,
+    retry_after: Optional[int] = None,
+    user_message: Optional[str] = None,
+    help_url: Optional[str] = None,
+) -> JSONResponse:
     headers: dict[str, str] = {}
     if retry_after is not None:
         headers["Retry-After"] = str(max(0, int(retry_after)))
     if status_code == 401:
         headers["WWW-Authenticate"] = "Bearer"
-    return JSONResponse({"error": {"code": code, "message": message}}, status_code=status_code, headers=headers)
+    error = SdkApiError(code, message, status_code, user_message=user_message, help_url=help_url).as_error()
+    return JSONResponse({"error": error}, status_code=status_code, headers=headers)
 
 
 class SdkApiRoute(APIRoute):
@@ -127,7 +193,14 @@ class SdkApiRoute(APIRoute):
             try:
                 return await handler(request)
             except SdkApiError as exc:
-                return _envelope(exc.code, exc.message, exc.status_code, retry_after=exc.retry_after)
+                return _envelope(
+                    exc.code,
+                    exc.message,
+                    exc.status_code,
+                    retry_after=exc.retry_after,
+                    user_message=exc.user_message,
+                    help_url=exc.help_url,
+                )
             except RequestValidationError:
                 return _envelope("invalid_request", "The request body is not what this endpoint expects.", 400)
             except HTTPException as exc:
@@ -170,18 +243,111 @@ def owner_config(db: Session, app: App) -> dict:
     return service.effective_config_for(service.get_or_create_for_user(owner))
 
 
-# --- who is calling ----------------------------------------------------------------
+def member_config(db: Session, user_id: int) -> dict:
+    """The effective settings of the member who is using the app, read the way the owner's are."""
+    return app_consent.member_config(db, db.get(User, user_id))
+
+
+# --- who is calling, and for whom ---------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Subject:
+    """Whose model provider and connectors a call runs on (docs/CONTRACTS.md, section 9.5).
+
+    ``user_id`` is the app's owner, or the member who is using an app that
+    works with each visitor's own settings (``is_visitor``, with their
+    ``username`` for the messages). ``budget_user_id`` is the member the
+    daily budget is counted for on such an app, where each member has their
+    own day; None where the budget is the app's as a whole.
+    """
+
+    user_id: int
+    is_visitor: bool = False
+    budget_user_id: Optional[int] = None
+    username: str = ""
 
 
 @dataclass
 class SdkCall:
-    """One authenticated call: the app, and plain copies of what outlives the request's session."""
+    """One authenticated call: the app, and plain copies of what outlives the request's session.
+
+    ``subject`` is always there, so the routes that only describe the app
+    can answer. ``refusal`` is why a call that does something may not run:
+    on an app that uses each visitor's own settings it showed nobody the
+    Portal can vouch for (``require_subject``).
+    """
 
     app: App
     app_id: str
     owner_user_id: int
     source: str
     visitor_user_id: Optional[int]
+    subject: Subject = None  # type: ignore[assignment]  # the owner, unless ``authenticate`` found otherwise
+    refusal: Optional[SdkApiError] = None
+
+    def __post_init__(self) -> None:
+        if self.subject is None:
+            self.subject = Subject(int(self.owner_user_id))
+
+    def require_subject(self) -> Subject:
+        """The subject of a call that spends or reads something; the refusal when there is nobody to run it as."""
+        if self.refusal is not None:
+            raise self.refusal
+        return self.subject
+
+    @property
+    def ledger_key(self) -> str:
+        """What this call is counted under while it is under way (app/services/apps/budget.py)."""
+        return app_budget.ledger_key(self.app_id, self.subject.budget_user_id)
+
+
+def _visitor_required() -> SdkApiError:
+    return SdkApiError(
+        VISITOR_REQUIRED,
+        "This app uses each person's own model provider and connectors, and this call did not show whom it is for. "
+        "Pass the visitor of the request with every call made for a person (visitor=...). What the app does on its "
+        "own has nobody to run as, an anonymous visitor has no settings, and a page that has been open for more "
+        "than twelve hours has to be loaded again.",
+        403,
+        user_message="This app needs to know who is using it. Reload the page and try again.",
+    )
+
+
+def _consent_required(member: User) -> SdkApiError:
+    return SdkApiError(
+        VISITOR_CONSENT_REQUIRED,
+        "%s has not allowed this app to use their own model provider and connectors, took that permission back, "
+        "or the app now asks for more than they allowed. The Portal asks them when they next open the app."
+        % member.username,
+        403,
+        user_message="This app needs your permission to use your connectors. Reload the page to review it.",
+    )
+
+
+def resolve_subject(db: Session, app: App, grant: Optional[str], run_as_owner: bool) -> tuple[Subject, Optional[SdkApiError]]:
+    """``(whose settings the call runs on, why a call that does something may not run)``.
+
+    On an app that uses its owner's settings that is the owner, always. On
+    one that uses each visitor's own it is the member the grant names, while
+    that member may still open the app and still allows it to use their
+    settings; the owner themself when they are that member, with no
+    permission to ask for. Without such a member the subject is the owner,
+    for the routes that only describe the app, and the refusal says why
+    nothing else may run, unless the call comes from a developer's machine.
+    """
+    owner_id = int(app.owner_user_id)
+    if connectors_from(app) != CONNECTORS_FROM_VISITOR:
+        return Subject(owner_id), None
+    as_owner = Subject(owner_id, budget_user_id=owner_id)
+    refusal: Optional[SdkApiError] = _visitor_required()
+    member_id = visitor_grant.verify(grant, app.id)
+    member = db.get(User, member_id) if member_id is not None else None
+    if member is not None and is_member_active(db, member) and can_open(member, app, db):
+        if app_consent.has_consent(db, app, member.id):
+            return Subject(int(member.id), is_visitor=True, budget_user_id=int(member.id), username=str(member.username)), None
+        refusal = _consent_required(member)
+    return as_owner, (None if run_as_owner else refusal)
 
 
 def _disabled_message(reason: Optional[str]) -> str:
@@ -215,10 +381,75 @@ def authenticate(request: Request, db: Session = Depends(get_db)) -> SdkCall:
             retry_after=wait,
         )
 
-    visitor = visitor_user_id(request.headers.get(VISITOR_HEADER), app.visitor_key, app.id)
+    header = request.headers.get(VISITOR_HEADER)
+    visitor = visitor_user_id(header, app.visitor_key, app.id)
     if visitor is not None and db.get(User, visitor) is None:
         visitor = None
-    return SdkCall(app=app, app_id=app.id, owner_user_id=int(app.owner_user_id), source=source, visitor_user_id=visitor)
+    run_as_owner = (request.headers.get(RUN_AS_HEADER) or "").strip().lower() == RUN_AS_OWNER
+    subject, refusal = resolve_subject(db, app, carried_grant(header, app.visitor_key, app.id), run_as_owner)
+    if subject.is_visitor:
+        # The member the Portal vouches for, whoever the header's own claim names.
+        visitor = subject.user_id
+    return SdkCall(
+        app=app,
+        app_id=app.id,
+        owner_user_id=int(app.owner_user_id),
+        source=source,
+        visitor_user_id=visitor,
+        subject=subject,
+        refusal=refusal,
+    )
+
+
+def subject_config(db: Session, call: SdkCall, app: Optional[App] = None) -> dict:
+    """The settings a call runs on: the owner's, or those of the member who is using the app."""
+    if call.subject.is_visitor:
+        return member_config(db, call.subject.user_id)
+    return owner_config(db, app if app is not None else call.app)
+
+
+def _setup_user_message(kind: str) -> str:
+    """What the person using the app reads when something of their own settings is in the way."""
+    if kind == app_consent.LLM:
+        return (
+            "Your model provider in the EFP Portal is not connected, or its sign-in has expired. "
+            "Open Connectors in the Portal, connect it, then try again."
+        )
+    return (
+        "You have not set up the %s connector in the EFP Portal yet. "
+        "Open Connectors there, set it up, then try again." % app_consent.label(kind)
+    )
+
+
+def failure(
+    call: SdkCall,
+    code: str,
+    message: str,
+    status_code: int,
+    *,
+    kind: str,
+    retry_after: Optional[int] = None,
+) -> SdkApiError:
+    """A failure of a call's own work, as the app is told about it.
+
+    ``kind`` is what the call used: ``llm``, a connector type or
+    ``image_analysis``. On the owner's settings the failure is passed on as
+    it is. On a visitor's own, "the owner" in its message is that visitor,
+    and a failure only the settings' holder can put right gets the code,
+    the sentence and the link that say so to the person in front of the app.
+    """
+    if not call.subject.is_visitor:
+        return SdkApiError(code, message, status_code, retry_after=retry_after)
+    text = _THE_OWNER.sub(r"\1he visitor", message)
+    if code not in SETUP_CODES:
+        return SdkApiError(code, text, status_code, retry_after=retry_after)
+    return SdkApiError(
+        VISITOR_SETUP_REQUIRED,
+        "%s The visitor is %s: this app uses each person's own settings." % (text, call.subject.username),
+        424,
+        user_message=_setup_user_message(kind),
+        help_url=app_consent.settings_url(kind),
+    )
 
 
 def _object(payload: Any) -> dict:
@@ -251,6 +482,8 @@ class _CallRecord:
         # so the row is written through a session of its own.
         self._bind = db.get_bind()
         self._call = call
+        # For whoever tells the app how the call ended (a streamed answer's error events).
+        self.call = call
         self._kind = kind
         self._connector_type = connector_type
         self._reservation = reservation
@@ -278,6 +511,7 @@ class _CallRecord:
             "app_id": self._call.app_id,
             "owner_user_id": self._call.owner_user_id,
             "visitor_user_id": self._call.visitor_user_id,
+            "billed_user_id": self._call.subject.budget_user_id,
             "kind": self._kind,
             "status": status,
             "model": self.model,
@@ -368,7 +602,8 @@ def get_app_info(call: SdkCall = Depends(authenticate), db: Session = Depends(ge
     app = call.app
     # A process that has not read the stored model catalog yet would offer the static list.
     model_catalog_service.current_catalog(db)
-    config = owner_config(db, app)
+    # The settings of whoever the call is for; the owner's when it shows nobody.
+    config = subject_config(db, call)
     owner = db.get(User, app.owner_user_id)
     return {
         "id": app.id,
@@ -376,6 +611,7 @@ def get_app_info(call: SdkCall = Depends(authenticate), db: Session = Depends(ge
         "name": app.name,
         "url": apps_settings.app_public_url(app.slug),
         "owner": user_payload(db, owner),
+        "connectors_from": connectors_from(app),
         "llm": {
             "enabled": bool(app.llm_enabled),
             "default_model": llm_gateway.default_model(config),
@@ -383,7 +619,7 @@ def get_app_info(call: SdkCall = Depends(authenticate), db: Session = Depends(ge
         },
         "connectors": [{"type": item["type"], "write": item["write"]} for item in _enabled_connectors(app, config)],
         "image_analysis": _image_analysis_info(app, config),
-        "budget": app_budget.snapshot(db, app),
+        "budget": app_budget.snapshot(db, app, billed_user_id=call.subject.budget_user_id),
     }
 
 
@@ -415,12 +651,12 @@ def _recorded_tokens(usage: Optional[dict], request_chars: int, answer_chars: in
     return estimate_tokens(request_chars), estimate_tokens(answer_chars)
 
 
-def _gateway_error(exc: LlmGatewayError) -> SdkApiError:
-    return SdkApiError(exc.code, exc.message, exc.status, retry_after=exc.retry_after)
+def _gateway_error(call: SdkCall, exc: LlmGatewayError, *, kind: str = app_consent.LLM) -> SdkApiError:
+    return failure(call, exc.code, exc.message, exc.status, kind=kind, retry_after=exc.retry_after)
 
 
 def _prepare_llm(db: Session, call: SdkCall) -> tuple[dict, dict]:
-    """``(the owner's settings, the app's budget)``, read in one go off the event loop.
+    """``(the settings the call runs on, the budget it is counted against)``, read in one go off the event loop.
 
     The request's session is given back here. Nothing after this needs the
     database until the call's row is written, and a pooled connection held
@@ -429,7 +665,7 @@ def _prepare_llm(db: Session, call: SdkCall) -> tuple[dict, dict]:
     """
     try:
         model_catalog_service.current_catalog(db)
-        return owner_config(db, call.app), app_budget.snapshot(db, call.app)
+        return subject_config(db, call), app_budget.snapshot(db, call.app, billed_user_id=call.subject.budget_user_id)
     finally:
         db.close()
 
@@ -446,17 +682,34 @@ def _prepare_image(db: Session, call: SdkCall) -> tuple[dict, dict]:
         if app is None:
             # Removed for good while its upload was arriving.
             raise SdkApiError("invalid_token", "A valid app token is required: send it as Authorization: Bearer <token>.", 401)
-        return owner_config(db, app), app_budget.snapshot(db, app)
+        return subject_config(db, call, app), app_budget.snapshot(db, app, billed_user_id=call.subject.budget_user_id)
     finally:
         db.close()
 
 
-def _prepare_connector(db: Session, app: App) -> dict:
-    """The owner's settings for a connector request; the request's session is given back, as in ``_prepare_llm``."""
+def _prepare_connector(db: Session, call: SdkCall) -> dict:
+    """The settings a connector request runs on; the request's session is given back, as in ``_prepare_llm``."""
     try:
-        return owner_config(db, app)
+        return subject_config(db, call)
     finally:
         db.close()
+
+
+def _budget_spent(call: SdkCall, text: str, used_up: str) -> SdkApiError:
+    """``budget_exceeded``: the app's day on its owner's provider, or one member's own day in the app."""
+    wait = app_budget.seconds_to_reset()
+    if not call.subject.is_visitor:
+        return SdkApiError("budget_exceeded", text, 429, retry_after=wait)
+    hours = max(1, int(round(wait / 3600.0)))
+    return SdkApiError(
+        "budget_exceeded",
+        "%s has used their daily %s in this app: it uses each person's own model provider, with the same daily "
+        "limit for each of them. The budget starts again at midnight UTC." % (call.subject.username, used_up),
+        429,
+        retry_after=wait,
+        user_message="You have used up today's AI budget in this app. It starts again in about %s."
+        % ("an hour" if hours == 1 else "%d hours" % hours),
+    )
 
 
 async def _within_budget(
@@ -468,7 +721,7 @@ async def _within_budget(
     spent: str,
     crowded: str,
 ) -> dict:
-    """The owner's settings, for a call the daily budget lets through.
+    """The settings the call runs on, for a call the daily budget lets through.
 
     The one gate of every call that is counted against the budget, a model
     call and an image call alike. ``reservation`` is what the call is
@@ -480,14 +733,18 @@ async def _within_budget(
     """
     # The calls ahead of this one first, the rows second: one that ends
     # in between is then counted in both places rather than in neither.
-    ahead = app_budget.in_flight.tokens(call.app_id, before=reservation)
+    ahead = app_budget.in_flight.tokens(call.ledger_key, before=reservation)
     config, budget = await run_in_threadpool(prepare, db, call)
     used_up = app_budget.exceeded(budget)
     if used_up is not None:
-        raise SdkApiError("budget_exceeded", spent % used_up, 429, retry_after=app_budget.seconds_to_reset())
+        raise _budget_spent(call, spent % used_up, used_up)
     if app_budget.crowded(budget, ahead):
         # Not spent yet, and it may not come to that: those calls are
         # counted as the most they can use. Worth another try soon.
+        if call.subject.is_visitor:
+            crowded = "The calls this app has under way for " + call.subject.username + (
+                " take up what is left of their daily tokens. Try again in %s seconds."
+            )
         raise SdkApiError(
             "rate_limited",
             crowded % app_budget.IN_FLIGHT_RETRY_SECONDS,
@@ -513,10 +770,26 @@ def _sse(event: dict) -> bytes:
     return ("data: " + json.dumps(event) + "\n\n").encode("utf-8")
 
 
+def _error_event(call: SdkCall, event: dict) -> dict:
+    """The error event of a streamed answer, told the way ``failure`` tells a call that failed before it began."""
+    if not call.subject.is_visitor:
+        return event
+    error = event.get("error") if isinstance(event.get("error"), dict) else {}
+    told = failure(
+        call,
+        str(error.get("code") or "provider_error"),
+        str(error.get("message") or "The model provider ended the answer without saying how."),
+        502,
+        kind=app_consent.LLM,
+    )
+    return {**event, "error": told.as_error()}
+
+
 @router.post("/llm/complete")
 async def llm_complete(payload: Any = Body(default=None), call: SdkCall = Depends(authenticate), db: Session = Depends(get_db)):
     if not call.app.llm_enabled:
         raise SdkApiError("llm_disabled", "The owner has not turned on the model provider for this app.", 403)
+    call.require_subject()
     body = _object(payload)
     streaming = body.get("stream")
     if streaming is None:
@@ -528,7 +801,7 @@ async def llm_complete(payload: Any = Body(default=None), call: SdkCall = Depend
     # Counted as in flight from here on, before the budget is read: calls
     # that arrive together must see each other, or each of them reads the
     # same spent figure and all of them go through.
-    reservation = app_budget.in_flight.reserve(call.app_id, _in_flight_tokens(request_chars, body.get("max_output_tokens")))
+    reservation = app_budget.in_flight.reserve(call.ledger_key, _in_flight_tokens(request_chars, body.get("max_output_tokens")))
     try:
         config = await _within_budget(
             db,
@@ -554,7 +827,7 @@ async def llm_complete(payload: Any = Body(default=None), call: SdkCall = Depend
         record.model = llm_gateway.resolve_model(config, body.get("model"))
     except LlmGatewayError as exc:
         await _finish(record, STATUS_FAILED, error_code=exc.code)
-        raise _gateway_error(exc) from None
+        raise _gateway_error(call, exc) from None
     except Exception:
         await _finish(record, STATUS_FAILED, error_code=ERROR_INTERNAL)
         raise
@@ -575,7 +848,7 @@ async def llm_complete(payload: Any = Body(default=None), call: SdkCall = Depend
             result = await llm_gateway.complete(**arguments)
         except LlmGatewayError as exc:
             await _finish(record, STATUS_FAILED, error_code=exc.code)
-            raise _gateway_error(exc) from None
+            raise _gateway_error(call, exc) from None
         except Exception:
             await _finish(record, STATUS_FAILED, error_code=ERROR_INTERNAL)
             raise
@@ -595,7 +868,7 @@ async def llm_complete(payload: Any = Body(default=None), call: SdkCall = Depend
         first = await events.__anext__()
     except LlmGatewayError as exc:
         await _finish(record, STATUS_FAILED, error_code=exc.code)
-        raise _gateway_error(exc) from None
+        raise _gateway_error(call, exc) from None
     except StopAsyncIteration:
         await _finish(record, STATUS_FAILED, error_code="provider_error")
         raise SdkApiError("provider_error", "The model provider ended the answer without saying how.", 502) from None
@@ -657,8 +930,9 @@ async def _stream_body(events: AsyncIterator[dict], first: dict, record: _CallRe
                 status, error_code = STATUS_SUCCEEDED, None
                 usage = event.get("usage") if isinstance(event.get("usage"), dict) else None
             else:
-                failure = event.get("error") if isinstance(event.get("error"), dict) else {}
-                status, error_code = STATUS_FAILED, str(failure.get("code") or "provider_error")
+                error = event.get("error") if isinstance(event.get("error"), dict) else {}
+                status, error_code = STATUS_FAILED, str(error.get("code") or "provider_error")
+                event = _error_event(record.call, event)
             yield _sse(event)
             if kind != "delta":
                 return
@@ -695,7 +969,7 @@ async def _stream_body(events: AsyncIterator[dict], first: dict, record: _CallRe
 
 @router.get("/connectors")
 def list_connectors(call: SdkCall = Depends(authenticate), db: Session = Depends(get_db)):
-    return {"connectors": _enabled_connectors(call.app, owner_config(db, call.app))}
+    return {"connectors": _enabled_connectors(call.app, subject_config(db, call))}
 
 
 def _log_text(value: Any, limit: int) -> str:
@@ -732,12 +1006,13 @@ async def connector_request(
     app = call.app
     if kind not in (app.connectors_enabled or []):
         raise SdkApiError("connector_disabled", "The owner has not turned on the %s connector for this app." % kind, 403)
+    call.require_subject()
     body = _object(payload)
     allow_write = kind in (app.connectors_write or [])
 
-    # The owner's settings are read and the request's session is given back
-    # before the other system is asked: ``app`` is not looked at after this.
-    config = await run_in_threadpool(_prepare_connector, db, app)
+    # The settings are read and the request's session is given back before
+    # the other system is asked: ``app`` is not looked at after this.
+    config = await run_in_threadpool(_prepare_connector, db, call)
     record = _CallRecord(db, call, app_budget.KIND_CONNECTOR, connector_type=kind)
     method, path = body.get("method"), body.get("path")
     outcome = "error"
@@ -757,7 +1032,7 @@ async def connector_request(
     except ConnectorProxyError as exc:
         outcome = exc.code
         await _finish(record, STATUS_FAILED, error_code=exc.code)
-        raise SdkApiError(exc.code, exc.message, exc.status) from None
+        raise failure(call, exc.code, exc.message, exc.status, kind=kind) from None
     except Exception:
         outcome = ERROR_INTERNAL
         await _finish(record, STATUS_FAILED, error_code=ERROR_INTERNAL)
@@ -826,7 +1101,8 @@ async def _image_request(request: Request) -> image_analysis.InspectRequest:
         # Off the event loop: megabytes of JSON and base64 take a moment to read.
         return await run_in_threadpool(image_analysis.parse_body, raw)
     except LlmGatewayError as exc:
-        raise _gateway_error(exc) from None
+        # What is wrong with the body itself, whoever the call is for.
+        raise SdkApiError(exc.code, exc.message, exc.status, retry_after=exc.retry_after) from None
 
 
 def _image_tokens(usage: dict, input_estimate: int, answer_chars: int) -> tuple[int, int]:
@@ -848,6 +1124,7 @@ async def images_inspect(request: Request, call: SdkCall = Depends(authenticate)
     # A switch of its own: whether the app may use the model provider (``llm_enabled``) is not asked.
     if not has_capability(call.app.connectors_enabled, APP_IMAGE_ANALYSIS):
         raise SdkApiError("connector_disabled", "The owner has not turned on image analysis for this app.", 403)
+    call.require_subject()
     # The body is megabytes and arrives at the caller's pace. The request's
     # session is given back before it is read, as it is before a provider is
     # waited for: ``call.app`` is not looked at after this.
@@ -860,7 +1137,7 @@ async def images_inspect(request: Request, call: SdkCall = Depends(authenticate)
     # text, 1,500 tokens for each image, and the answer it may get.
     input_estimate = estimate_tokens(asked.text_chars) + image_analysis.IN_FLIGHT_TOKENS_PER_IMAGE * len(asked.images)
     reservation = app_budget.in_flight.reserve(
-        call.app_id, app_budget.reservation_tokens(input_estimate, asked.max_output_tokens)
+        call.ledger_key, app_budget.reservation_tokens(input_estimate, asked.max_output_tokens)
     )
     try:
         config = await _within_budget(
@@ -888,7 +1165,7 @@ async def images_inspect(request: Request, call: SdkCall = Depends(authenticate)
     except LlmGatewayError as exc:
         outcome = exc.code
         await _finish(record, STATUS_FAILED, error_code=exc.code)
-        raise _gateway_error(exc) from None
+        raise _gateway_error(call, exc, kind=APP_IMAGE_ANALYSIS) from None
     except Exception:
         outcome = ERROR_INTERNAL
         await _finish(record, STATUS_FAILED, error_code=ERROR_INTERNAL)

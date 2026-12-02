@@ -37,10 +37,11 @@ class MemberManagementService:
     own tables; the consumption columns (executions, chats, credits, tokens,
     active days) are summed over the last ``days`` days from
     ``agent_executions``, which keeps what each run cost as the runtime
-    reported it (app/services/agent_execution_registry.py). What a member's
-    apps spent of their model provider (``app_executions``) is part of their
-    credits and tokens, as it is in the daily rollups; it is not one of their
-    runs. Nothing here needs an assistant to be running.
+    reported it (app/services/agent_execution_registry.py). What apps spent
+    of a member's model provider (``app_executions``: their own apps, and
+    their use of apps that work with each visitor's own settings) is part of
+    their credits and tokens, as it is in the daily rollups; it is not one of
+    their runs. Nothing here needs an assistant to be running.
     """
 
     def __init__(self, db: Session) -> None:
@@ -128,14 +129,14 @@ class MemberManagementService:
         period_input_tokens = self._sum_by(AgentExecution.created_by_user_id, AgentExecution.input_tokens, in_period)
         period_output_tokens = self._sum_by(AgentExecution.created_by_user_id, AgentExecution.output_tokens, in_period)
         period_active_days = self._distinct_days_by(AgentExecution.created_by_user_id, AgentExecution.created_at, in_period)
-        # What the member's apps spent of their model provider in the period.
+        # What apps spent of the member's model provider in the period.
         app_calls = (AppExecution.kind == "llm", AppExecution.created_at >= period_start)
         for totals, column in (
             (period_credits, AppExecution.credits),
             (period_input_tokens, AppExecution.input_tokens),
             (period_output_tokens, AppExecution.output_tokens),
         ):
-            for owner_id, amount in self._sum_by(AppExecution.owner_user_id, column, *app_calls).items():
+            for owner_id, amount in self._sum_by(AppExecution.billed_to(), column, *app_calls).items():
                 totals[owner_id] = totals.get(owner_id, 0.0) + amount
         latest_agent_activity = self._latest_by(Agent.owner_user_id, Agent.last_activity_at)
         latest_task_activity = self._latest_by(AgentTask.owner_user_id, AgentTask.updated_at)

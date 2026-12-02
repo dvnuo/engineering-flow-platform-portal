@@ -10,6 +10,10 @@ purpose: the value lives sixty seconds, and an app that keeps one page open
 
 The app holds the same key (``EFP_VISITOR_KEY``), so the value says who the
 app says caused the call. It never decides what the call may do.
+
+What does decide, on an app that uses each visitor's own settings, is the
+grant the header carries (its ``grant`` claim): that one the Portal signed
+itself, and the app can only pass it on (app/services/apps/visitor_grant.py).
 """
 
 from __future__ import annotations
@@ -81,3 +85,14 @@ def visitor_user_id(header_value: Any, visitor_key: Any, app_id: str) -> Optiona
     if isinstance(subject, bool) or not isinstance(subject, int) or subject < 1:
         return None
     return subject
+
+
+def carried_grant(header_value: Any, visitor_key: Any, app_id: str) -> Optional[str]:
+    """The grant a genuine header carries, unread; None when it carries none.
+
+    Whether the grant is one of the Portal's is ``visitor_grant.verify``'s
+    question: the header around it only brought it here.
+    """
+    claims = visitor_claims(header_value, visitor_key, app_id)
+    grant = claims.get("grant") if claims is not None else None
+    return grant if isinstance(grant, str) and grant else None

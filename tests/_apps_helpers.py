@@ -400,8 +400,20 @@ def add_app(db, owner, *, slug: str = "mindmap", name: str = "Mind map", **field
     return app
 
 
-def sign_visitor(app, user, *, expires_at: Optional[int] = None, key: Optional[str] = None, app_id: Optional[str] = None) -> str:
-    """An ``X-EFP-Visitor`` value as the gateway signs it (docs/CONTRACTS.md, section 6.4)."""
+def sign_visitor(
+    app,
+    user,
+    *,
+    expires_at: Optional[int] = None,
+    key: Optional[str] = None,
+    app_id: Optional[str] = None,
+    grant: Optional[str] = None,
+) -> str:
+    """An ``X-EFP-Visitor`` value as the gateway signs it (docs/CONTRACTS.md, section 6.4).
+
+    ``grant`` is what the Portal gave the gateway for this member on an app
+    that uses each visitor's own settings; the gateway carries it as a claim.
+    """
     import base64
     import hashlib
     import hmac
@@ -419,6 +431,8 @@ def sign_visitor(app, user, *, expires_at: Optional[int] = None, key: Optional[s
         "sub": int(user.id),
         "username": user.username,
     }
+    if grant is not None:
+        claims["grant"] = grant
     payload = b64(json.dumps(claims, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
     key_text = (key if key is not None else app.visitor_key).rstrip("=")
     secret = base64.urlsafe_b64decode(key_text + "=" * (-len(key_text) % 4))

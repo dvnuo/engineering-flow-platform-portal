@@ -11,6 +11,12 @@ A call is refused once either figure has reached its limit; the call that
 crosses a limit still goes through, since what it costs is known only
 afterwards. A limit of zero therefore refuses every call.
 
+On an app that uses each visitor's own model provider (``apps.connectors_from
+= "visitor"``) the same limits hold for each member apart: what one of them
+spent is summed from the rows billed to them (``billed_user_id``), and their
+calls in flight are counted under a key of their own (``ledger_key``). One
+member can then use up their own day in the app and nobody else's.
+
 A call that has not ended yet has no row. Until it has one it is counted
 here, in memory, as the tokens it may come to (``in_flight``): calls that
 start together would otherwise all read the same spent figure and all go
@@ -62,27 +68,45 @@ def limits(app: App) -> tuple[float, int]:
     return max(0.0, float(credits)), max(0, int(tokens))
 
 
-def used(db: Session, app_id: str, moment: Optional[datetime] = None) -> tuple[float, int]:
-    """``(credits, tokens)`` the app's model calls have used since the last UTC midnight."""
+def used(
+    db: Session, app_id: str, moment: Optional[datetime] = None, *, billed_user_id: Optional[int] = None
+) -> tuple[float, int]:
+    """``(credits, tokens)`` the app's model calls have used since the last UTC midnight.
+
+    With ``billed_user_id``, only the calls that ran on that member's model provider.
+    """
     start = day_start(moment)
+    conditions = [
+        AppExecution.app_id == app_id,
+        AppExecution.kind == KIND_LLM,
+        AppExecution.created_at >= start,
+        AppExecution.created_at < start + timedelta(days=1),
+    ]
+    if billed_user_id is not None:
+        conditions.append(AppExecution.billed_to() == int(billed_user_id))
     row = db.execute(
         select(
             func.coalesce(func.sum(AppExecution.credits), 0.0),
             func.coalesce(func.sum(AppExecution.input_tokens + AppExecution.output_tokens), 0),
-        ).where(
-            AppExecution.app_id == app_id,
-            AppExecution.kind == KIND_LLM,
-            AppExecution.created_at >= start,
-            AppExecution.created_at < start + timedelta(days=1),
-        )
+        ).where(*conditions)
     ).one()
     return float(row[0] or 0.0), int(row[1] or 0)
 
 
-def snapshot(db: Session, app: App, moment: Optional[datetime] = None) -> dict[str, Any]:
-    """The budget object of docs/CONTRACTS.md section 9.1 (and of the usage page)."""
+def ledger_key(app_id: str, billed_user_id: Optional[int] = None) -> str:
+    """What an app's calls in flight are counted under: the app, or one member's use of it."""
+    return str(app_id) if billed_user_id is None else f"{app_id}:{int(billed_user_id)}"
+
+
+def snapshot(
+    db: Session, app: App, moment: Optional[datetime] = None, *, billed_user_id: Optional[int] = None
+) -> dict[str, Any]:
+    """The budget object of docs/CONTRACTS.md section 9.1 (and of the usage page).
+
+    With ``billed_user_id``, what that member has used of their own day in the app.
+    """
     daily_credits, daily_tokens = limits(app)
-    used_credits, used_tokens = used(db, app.id, moment)
+    used_credits, used_tokens = used(db, app.id, moment, billed_user_id=billed_user_id)
     return {
         "daily_credits": daily_credits,
         "used_credits": round(used_credits, 6),

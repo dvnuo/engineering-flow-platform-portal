@@ -147,6 +147,7 @@ def test_redeem_answers_the_app_and_the_member_once(harness):
         "app_id": app.id,
         "slug": "board",
         "user": {"id": mate.id, "username": "mate", "display_name": "Bob", "group_id": harness.groups["qa"].id, "group_name": "QA"},
+        "grant": None,
     }
     again = _post(harness, "/handoff/redeem", {"code": code})
     assert again.status_code == 400
@@ -227,7 +228,7 @@ def test_access_check_for_a_member_who_lost_access(harness):
 
 def test_access_check_for_an_unknown_member_omits_the_user(harness):
     body = _post(harness, "/access/check", {"app_id": harness.apps["platform"].id, "user_id": 99999}).json()
-    assert body == {"allowed": False, "reason": "user_inactive"}
+    assert body == {"allowed": False, "reason": "user_inactive", "grant": None}
 
 
 def test_access_check_for_unknown_and_deleted_apps(harness):
@@ -525,6 +526,7 @@ def test_a_code_for_the_app_center_names_the_member_and_no_app(harness):
         "app_id": None,
         "slug": None,
         "user": {"id": mate.id, "username": "mate", "display_name": "Bob", "group_id": harness.groups["qa"].id, "group_name": "QA"},
+        "grant": None,
     }
     assert _post(harness, "/handoff/redeem", {"code": code}).status_code == 400  # once
 
@@ -566,7 +568,10 @@ def test_the_catalog_lists_what_a_member_may_open_and_that_can_be_opened(harness
     assert body["allowed"] is True and body["reason"] is None
     assert body["user"] == {"id": harness.users["mate"].id, "username": "mate", "display_name": "Bob", "group_id": harness.groups["qa"].id, "group_name": "QA"}
     board = body["apps"][0]
-    assert set(board) == {"id", "slug", "name", "description", "type", "visibility", "mine", "owner", "icon", "last_visited_at"}
+    assert set(board) == {
+        "id", "slug", "name", "description", "type", "visibility", "connectors_from", "mine", "owner", "icon", "last_visited_at",
+    }
+    assert board["connectors_from"] == "owner"
     assert board["id"] == harness.apps["public"].id and board["name"] == "Board"
     assert board["description"] == "Draw and share mind maps." and board["type"] == "fastapi"
     assert board["visibility"] == "public" and board["mine"] is False

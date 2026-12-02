@@ -52,10 +52,20 @@ The owner chooses one of four audiences:
 
 - The app is told your name, your username and your group, so it can greet
   you or keep your things apart from other people's. It is not told anything
-  else, and it never gets your connectors or your credentials.
+  else, and it never gets your credentials.
 - An app that answers with a language model, or reads Jira, GitHub and the
-  like, does so with **its owner's** model provider and connectors, not with
-  yours. What it shows you is what its owner's accounts can see.
+  like, usually does so with **its owner's** model provider and connectors,
+  not with yours. What it shows you is what its owner's accounts can see.
+- Some apps work with **your own** model provider and connectors instead.
+  Such an app says so on its card (**Uses your own connectors**) and asks
+  you first: before you use it for the first time, a page of the Portal
+  lists what the app would use of yours, and you get in once you choose
+  **Allow and open**. The app can act for you only while you are using it,
+  what it shows you is what your own accounts can see, and what it spends
+  comes out of your own quota, up to a daily limit. If you have not set up
+  one of the connectors it needs, the app tells you, and the permission page
+  links to where you set it up. To take the permission back, open **Apps**,
+  choose **Details** on the app's card, then **Take it back**.
 - An app is a colleague's code, not the platform's. Its card names the owner:
   that is who to ask when it misbehaves. What you type into an app goes to
   that app.

@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{# What /apps/launch/{slug} shows a member before they first use an app that
+   works with each person's own model provider and connectors: what the app
+   would use of theirs, and the one button that allows it. The look is the
+   access page's (unauthorized.html). The form posts to this origin only and
+   carries a value made for this member and this list (see
+   app/services/apps/consent.py); the page is never shown inside a frame. #}
+{% block content %}
+<div class="portal-access-shell">
+  <main class="portal-access-card portal-consent-card" aria-labelledby="app-consent-title" data-app-launch="consent">
+    <div class="portal-access-visual" aria-hidden="true">
+      <span class="portal-access-orbit"></span>
+      <span class="portal-access-pulse"></span>
+      <span class="portal-access-shield">
+        <i data-lucide="shield-check" class="w-10 h-10"></i>
+      </span>
+    </div>
+
+    <div class="portal-access-eyebrow">{{ t("Your permission") }}</div>
+    <h1 id="app-consent-title">{{ t("Let {app} use your connectors?", app=app_name) }}</h1>
+    {#- The names keep their emphasis inside the translated sentence: each
+        block escapes its name, so the filled sentence is safe to output. -#}
+    {% set app_html %}<strong>{{ app_name }}</strong>{% endset %}
+    {% set owner_html %}<strong>{{ owner_name }}</strong>{% endset %}
+    <p class="portal-access-copy">
+      {{ t("{app} belongs to {owner}. It works with each person's own accounts, not with theirs: while you use it, it does the following as you.", app=app_html, owner=owner_html)|safe }}
+    </p>
+
+    {% if stale %}
+    <div class="portal-access-notice" role="status">
+      <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+      <span>{{ t("This page was open for a while, or the app now asks for something else. Please check the list again.") }}</span>
+    </div>
+    {% endif %}
+
+    <ul class="portal-consent-list">
+      {% for item in items %}
+      <li class="portal-consent-item" data-consent-item="{{ item.kind }}">
+        <i data-lucide="{{ 'sparkles' if item.kind == 'llm' else ('image' if item.kind == 'image_analysis' else 'plug') }}" class="w-4 h-4"></i>
+        <div>
+          {% if item.kind == "llm" %}
+          <strong>{{ t("Ask the AI model with your model provider") }}</strong>
+          <small>{{ t("What you do in the app counts against your own model account, up to {credits} credits and {tokens} tokens a day in this app.", credits=daily_credits, tokens=daily_tokens) }}</small>
+          {% elif item.kind == "image_analysis" %}
+          <strong>{{ t("Read images with your Image analysis connector") }}</strong>
+          <small>{{ t("Images you give the app are read with your Image analysis account.") }}</small>
+          {% elif item.write %}
+          <strong>{{ t("Read and change things in {name} with your connector", name=item.label) }}</strong>
+          <small>{{ t("What you do in the app can change things in {name}, with the account of your {name} connector.", name=item.label) }}</small>
+          {% else %}
+          <strong>{{ t("Read {name} with your connector", name=item.label) }}</strong>
+          <small>{{ t("The app sees what the account of your {name} connector may see.", name=item.label) }}</small>
+          {% endif %}
+          {% if not item.ready %}
+          <small class="portal-consent-setup">
+            {{ t("You have not set this up yet.") }}
+            <a href="{{ item.settings_path }}" target="_blank" rel="noopener">{{ t("Set it up") }}</a>
+          </small>
+          {% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+
+    {% if items|rejectattr("ready")|list %}
+    <p class="portal-access-help portal-consent-note">{{ t("You can allow the app now and set those up afterwards: the app tells you when it needs one of them.") }}</p>
+    {% endif %}
+
+    <ul class="portal-consent-facts">
+      <li><i data-lucide="check" class="w-4 h-4"></i><span>{{ t("The app can act for you only while you are using it.") }}</span></li>
+      <li><i data-lucide="check" class="w-4 h-4"></i><span>{{ t("You can take this back at any time on the app's page in the Portal.") }}</span></li>
+    </ul>
+
+    <form method="post" action="{{ action }}" class="portal-access-actions">
+      <input type="hidden" name="next" value="{{ next_path }}" />
+      <input type="hidden" name="state" value="{{ state }}" />
+      <input type="hidden" name="token" value="{{ form_token }}" />
+      <a class="portal-btn" href="{{ leave_url }}">{{ t("Not now") }}</a>
+      <button type="submit" class="portal-btn is-primary" data-consent-allow>
+        <i data-lucide="check" class="w-4 h-4"></i>
+        <span>{{ t("Allow and open") }}</span>
+      </button>
+    </form>
+
+    {% set username_html %}<strong>{{ username }}</strong>{% endset %}
+    <p class="portal-access-help">{{ t("You are signed in as {name}.", name=username_html)|safe }}</p>
+  </main>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  window.lucide?.createIcons();
+});
+</script>
+{% endblock %}
