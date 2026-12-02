@@ -1,17 +1,19 @@
-"""Node harness: how the chat page finds the local bridge and which browser
-window an assistant drives.
+"""Node harness: the composer's Local bridge pill and the browser window an
+assistant drives.
 
-The page asks the port that answered last before it sweeps the range, shares
-one probe between the Portal's tabs through localStorage, waits longer and
-longer between looks while the bridge is offline, and names a bridge session
-per assistant once the member gave that assistant an own window. These tests
-drive those functions with stubbed pings, storage, and timers; the last one
-drives the window panel behind the Browser pill's arrow against a small fake
-DOM.
+Finding the bridge, pairing with it and following a command are the bridge
+client's (tests/test_bridge_client_node.py). What is the chat page's own is
+tested here against a stubbed client: how long the pill waits between looks
+while the bridge is offline, which bridge session an assistant's browser
+commands run in once the member gave it an own window, how the page gets a
+bridge that is missing or not paired into shape, what a chat post says about
+the member's computer, and the panel behind the pill's arrow against a small
+fake DOM.
 """
 
 import shutil
 import subprocess
+import tempfile
 import textwrap
 from pathlib import Path
 
@@ -23,18 +25,14 @@ from tests._js_extract_helpers import _extract_js_function
 BRIDGE_SRC = Path("app/static/js/connectors/local_bridge.js")
 
 BRIDGE_FUNCTIONS = [
-    "storedPort",
-    "rememberPort",
-    "candidatePorts",
-    "readSharedProbe",
-    "writeSharedProbe",
-    "forgetSharedProbe",
-    "probeView",
-    "applyPing",
-    "mobileState",
-    "sessionAliveFor",
+    "asObject",
+    "client",
+    "bridgeView",
     "probeLocalBridge",
-    "pingBridge",
+    "assistantCapabilities",
+    "sessionAliveFor",
+    "mobileState",
+    "runLocalBridge",
     "scheduleOfflineRecheck",
     "resetOfflineBackoff",
     "windowKey",
@@ -43,40 +41,47 @@ BRIDGE_FUNCTIONS = [
     "bridgeSessionName",
     "localBridgeStartUrl",
     "windowStartUrl",
-    "launchUrl",
-    "waitForBridge",
-    "runLocalBridge",
+    "launchOptions",
+    "ensureBrowserSession",
+    "computerHint",
+    "chatRequestConnectors",
+    "capabilityStatus",
+    "renderCapabilityLines",
+    "renderSettingsLinks",
+    "renderToggle",
 ]
 
 
 def _node_bin() -> str:
     node_bin = shutil.which("node")
     if not node_bin:
-        pytest.skip("node is not installed; skipping local bridge probe test")
+        pytest.skip("node is not installed; skipping local bridge pill test")
     return node_bin
 
 
 def _run(script: str) -> None:
-    result = subprocess.run([_node_bin(), "-e", script], capture_output=True, text=True, check=False)
+    # A file, not node -e: the bundle is close to Windows' command-line limit.
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "local_bridge_pill_test.js"
+        path.write_text(script, encoding="utf-8")
+        result = subprocess.run([_node_bin(), str(path)], capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
     assert result.returncode == 0, result.stderr or result.stdout
     assert "ok" in result.stdout
 
 
-# The constants and collaborators the extracted functions expect, with pings,
-# storage, and timers recorded instead of performed.
+# The constants and collaborators the extracted functions expect. The bridge
+# client is a stub whose state the tests set: `bridge.state` is what the last
+# probe saw, `bridge.capabilities` what is switched on on the member's
+# computer; every launch, wait and command is recorded instead of performed.
 HARNESS = r"""
 const assert = require("node:assert/strict");
-const PORT_RANGE = [8765, 8766, 8767, 8768, 8769, 8770];
-const PING_TIMEOUT_MS = 1500;
-const PROBE_CACHE_MS = 10000;
+const PROTOCOL_VERSION = 2;
+const DEFAULT_PORT = 8765;
+const ASSISTANT_CAPABILITIES = ["browser", "files", "terminal"];
 const OFFLINE_RECHECK_MS = 15000;
 const OFFLINE_RECHECK_MAX_MS = 120000;
-const RUN_TIMEOUT_MS = 65000;
-const RUN_TIMEOUT_GRACE_MS = 5000;
 const DEFAULT_SESSION = "default";
 const LOCAL_BRIDGE_TYPE = "local_bridge";
-const PORT_KEY = "efp.connectors.local_bridge.port";
-const PROBE_KEY = "efp.connectors.local_bridge.probe";
 const WINDOW_KEY_PREFIX = "efp.connectors.local_bridge.window:";
 const WINDOW_SHARED = "shared";
 const WINDOW_OWN = "own";
@@ -99,26 +104,55 @@ globalThis.window = {
   location: { pathname: "/app" },
 };
 globalThis.document = { visibilityState: "visible" };
-const state = { localBridge: { port: 0, alive: false, sessionName: DEFAULT_SESSION, sessionAlive: false, sessions: {}, sessionsKnown: false, lastPing: null, version: "", probedAt: 0, probing: null } };
+// Waits inside the page (the settle after a window opens) pass at once.
+globalThis.setTimeout = (fn) => { fn(); return 0; };
+const state = { featureEnabled: true };
 const config = { preferred_port: 8765, auto_enable_in_new_chats: true };
 function localBridgeConfig() { return config; }
+let connectorEnabled = true;
+function localBridgeEnabled() { return connectorEnabled; }
+let pillOn = true;
+function toggleOn() { return pillOn; }
+function isChromium() { return true; }
+function clientId() { return "tab-1"; }
+function currentAgentId() { return "A"; }
+async function loadConnectors() { return []; }
 let startUrlSetting = "";
 function connectorEntry() { return { settings: { start_url: startUrlSetting } }; }
 function portalOrigin() { return "https://portal.example.test"; }
-function toggleElements() { return null; }
-function renderToggle() {}
-// Which ports answer /ping, and every ping the page made, in order.
-let alivePorts = {};
-const pings = [];
-async function pingPort(port) { pings.push(port); return alivePorts[port] || null; }
-// Every /run body the page sent; runFails makes the bridge unreachable.
-const runCalls = [];
-let runFails = false;
-async function fetchWithTimeout(url, options) {
-  if (runFails) throw new TypeError("Failed to fetch");
-  runCalls.push(JSON.parse(options.body));
-  return { ok: true, status: 200, json: async () => ({ ok: true, data: { tabs: [] } }) };
-}
+const bridge = {
+  state: "ready",
+  port: 8765,
+  os: "windows",
+  settingsUrl: "http://127.0.0.1:8765/settings",
+  capabilities: {
+    browser: { enabled: true, sessions: { default: { alive: true, tabCount: 2 } } },
+    files: { enabled: false, folders: [] },
+    terminal: { enabled: false, shell: "powershell", home: "C:\\Users\\me" },
+    mobile: { enabled: true, available: true },
+  },
+  // What the link does when the page opens it: the next state.
+  afterLaunch: "ready",
+};
+const clientCalls = [];
+let runResult = { ok: true, result: {} };
+window.efpBridge = {
+  setPreferredPort: (port) => { clientCalls.push(["preferred", port]); },
+  view: () => ({ state: bridge.state, alive: bridge.state !== "not_running", ready: bridge.state === "ready", port: bridge.state === "not_running" ? 0 : bridge.port, os: bridge.os, settingsUrl: bridge.settingsUrl, version: "0.2.0" }),
+  probe: async (options) => { clientCalls.push(["probe", options || {}]); return window.efpBridge.view(); },
+  capability: (name) => bridge.capabilities[name] || null,
+  capabilityOn: (name) => bridge.state === "ready" && Boolean(bridge.capabilities[name] && bridge.capabilities[name].enabled),
+  sessionAliveFor: (name) => bridge.state === "ready" && Boolean((bridge.capabilities.browser.sessions[name] || {}).alive),
+  browserSessions: () => bridge.capabilities.browser.sessions,
+  launch: (options) => { clientCalls.push(["launch", options]); },
+  waitFor: async (options) => { clientCalls.push(["waitFor", options]); bridge.state = bridge.afterLaunch; return window.efpBridge.view(); },
+  run: async (command, params, options) => {
+    clientCalls.push(["run", command, params, options]);
+    if (runResult.ok && command === "browser.session.ensure") bridge.capabilities.browser.sessions[options.session] = { alive: true, tabCount: 1 };
+    return runResult;
+  },
+};
+function made(kind) { return clientCalls.filter((call) => call[0] === kind); }
 """
 
 
@@ -127,84 +161,7 @@ def _script(body: str) -> str:
     return HARNESS + "\n".join(_extract_js_function(src, name) for name in BRIDGE_FUNCTIONS) + textwrap.dedent(body)
 
 
-def test_the_page_asks_the_known_port_first_and_shares_the_answer_between_tabs():
-    _run(_script(r"""
-        (async () => {
-          // The preferred port answers: one request, the port remembered for
-          // the next page load, the answer shared with the other tabs.
-          const newBridge = { version: "1.4.0", capabilities: ["browser", "sessions"], session: { name: "default", alive: true, tab_count: 2 }, sessions: [{ name: "default", alive: true, tab_count: 2 }, { name: "agent-A", alive: false, tab_count: 0 }] };
-          alivePorts = { 8765: newBridge };
-          let probe = await probeLocalBridge({ force: true });
-          assert.deepEqual(pings, [8765]);
-          assert.equal(probe.alive, true);
-          assert.equal(probe.port, 8765);
-          assert.equal(probe.sessionAlive, true);
-          assert.equal(store[PORT_KEY], "8765");
-          const shared = JSON.parse(store[PROBE_KEY]);
-          assert.equal(shared.port, 8765);
-          assert.equal(shared.data.version, "1.4.0");
-          // The sessions list says which windows are open; a bridge that lists
-          // them knows an unlisted one is not.
-          assert.equal(sessionAliveFor("default"), true);
-          assert.equal(sessionAliveFor("agent-A"), false);
-          assert.equal(sessionAliveFor("agent-B"), false);
-
-          // Nothing on the preferred port: the rest of the range is swept
-          // together, and the port found is asked first from then on.
-          pings.length = 0;
-          const oldBridge = { version: "1.3.0", capabilities: ["browser"], session: { name: "default", alive: false, tab_count: 0 } };
-          alivePorts = { 8767: oldBridge };
-          probe = await probeLocalBridge({ force: true });
-          assert.deepEqual(pings, [8765, 8766, 8767, 8768, 8769, 8770]);
-          assert.equal(probe.port, 8767);
-          assert.equal(sessionAliveFor("default"), false);
-          assert.equal(sessionAliveFor("agent-A"), null, "an older bridge cannot say whether an own window is open");
-          pings.length = 0;
-          probe = await probeLocalBridge({ force: true });
-          assert.deepEqual(pings, [8767]);
-
-          // Nothing answers: six requests, the last known port first, and the
-          // empty answer is shared. A request in flight asks two ports only,
-          // and its miss is kept to itself: the other tabs may still trust
-          // a sweep.
-          pings.length = 0;
-          alivePorts = {};
-          probe = await probeLocalBridge({ force: true });
-          assert.equal(probe.alive, false);
-          assert.equal(pings.length, 6);
-          assert.equal(pings[0], 8767);
-          assert.equal(JSON.parse(store[PROBE_KEY]).data, null);
-          store[PROBE_KEY] = JSON.stringify({ at: Date.now(), port: 8767, data: oldBridge });
-          pings.length = 0;
-          await probeLocalBridge({ force: true, quick: true });
-          assert.deepEqual(pings, [8767, 8765]);
-          assert.equal(JSON.parse(store[PROBE_KEY]).port, 8767, "a quick miss is not published");
-
-          // Another tab's fresh answer serves this one without a request; a
-          // stale one does not.
-          pings.length = 0;
-          state.localBridge.probedAt = 0;
-          store[PROBE_KEY] = JSON.stringify({ at: Date.now() - 2000, port: 8766, data: { version: "1.4.0", capabilities: ["browser", "sessions"], session: { name: "default", alive: true, tab_count: 1 }, sessions: [{ name: "default", alive: true, tab_count: 1 }] } });
-          probe = await probeLocalBridge();
-          assert.deepEqual(pings, []);
-          assert.equal(probe.port, 8766);
-          assert.equal(probe.alive, true);
-          state.localBridge.probedAt = 0;
-          store[PROBE_KEY] = JSON.stringify({ at: Date.now() - PROBE_CACHE_MS - 1, port: 8766, data: null });
-          probe = await probeLocalBridge();
-          assert.ok(pings.length > 0, "a stale record is not trusted");
-
-          // The Mobile testing panel gets the raw answer through pingBridge.
-          alivePorts = { 8766: { version: "1.4.0", capabilities: ["browser", "mobile"], mobile: { available: true } } };
-          const raw = await pingBridge({ force: true });
-          assert.equal(raw.port, 8766);
-          assert.equal(raw.data.mobile.available, true);
-          console.log("ok");
-        })().catch((error) => { console.error(error); process.exit(1); });
-        """))
-
-
-def test_offline_looks_back_off_and_the_launch_wait_asks_the_expected_port():
+def test_offline_looks_back_off_and_start_over_when_the_member_acts():
     _run(_script(r"""
         (async () => {
           // 15 s, 30 s, 60 s, then 120 s at most, one look at a time: a
@@ -227,14 +184,11 @@ def test_offline_looks_back_off_and_the_launch_wait_asks_the_expected_port():
           assert.ok(cleared.includes(pendingId), "the pending look is cancelled by a reset");
           assert.equal(scheduleOfflineRecheck(), 15000);
 
-          // After the protocol link the expected port is asked alone; the
-          // full sweep every fourth look finds a bridge that moved to the
-          // next port because the expected one was busy.
-          alivePorts = { 8766: { version: "1.4.0", capabilities: ["browser"], session: { name: "default", alive: true, tab_count: 1 } } };
-          const probe = await waitForBridge(3000, 8765);
-          assert.equal(probe.port, 8766);
-          assert.deepEqual(pings.slice(0, 3), [8765, 8765, 8765]);
-          assert.ok(pings.slice(3).includes(8766));
+          // Every look goes to the client, with the member's port ahead of the range.
+          config.preferred_port = 8768;
+          await probeLocalBridge({ force: true });
+          assert.deepEqual(made("preferred").pop(), ["preferred", 8768]);
+          assert.deepEqual(made("probe").pop(), ["probe", { force: true }]);
           console.log("ok");
         })().catch((error) => { console.error(error); process.exit(1); });
         """))
@@ -256,36 +210,300 @@ def test_an_assistant_drives_the_shared_window_unless_given_its_own():
           assert.equal(windowChoice("A"), "shared");
           assert.equal(store[WINDOW_KEY_PREFIX + "A"], undefined);
 
-          // The launch link asks the bridge for no shared window when the
-          // page opens an own one itself right after.
-          assert.equal(launchUrl(8765).includes("browser=off"), false);
-          assert.ok(launchUrl(8765, { noBrowser: true }).endsWith("&browser=off"));
+          // The start link names the member's port and the configured first
+          // tab, and asks the bridge for no shared window when the page opens
+          // an own one itself right after.
+          assert.deepEqual(launchOptions(0), { port: 8765, startUrl: "", noBrowser: false });
+          assert.deepEqual(launchOptions(8770, { noBrowser: true }), { port: 8770, startUrl: "", noBrowser: true });
           // An own window opens on the Portal page of its assistant, unless
           // the administrator configured a start page.
           assert.equal(windowStartUrl("A", false), "");
           assert.equal(windowStartUrl("A", true), "https://portal.example.test/app#/assistants/A");
           startUrlSetting = "/welcome";
           assert.equal(windowStartUrl("A", true), "https://portal.example.test/welcome");
+          assert.equal(launchOptions(0).startUrl, "https://portal.example.test/welcome");
           startUrlSetting = "";
+          console.log("ok");
+        })().catch((error) => { console.error(error); process.exit(1); });
+        """))
 
-          // A command runs in the named session; none named means the
-          // shared window.
-          state.localBridge.alive = true;
-          state.localBridge.port = 8766;
-          await runLocalBridge("tab.list", {}, 20, "agent-A");
-          await runLocalBridge("tab.list", {}, 20);
-          assert.deepEqual(runCalls.map((call) => call.session), ["agent-A", "default"]);
 
-          // A command the bridge does not answer makes every tab ask again:
-          // the shared record goes, and this tab no longer trusts its state.
-          store[PROBE_KEY] = JSON.stringify({ at: Date.now(), port: 8766, data: { version: "1.4.0" } });
-          runFails = true;
-          const failed = await runLocalBridge("tab.list", {}, 20);
-          assert.equal(failed.ok, false);
-          assert.equal(failed.error.code, "bridge_unreachable");
-          assert.equal(store[PROBE_KEY], undefined);
-          assert.equal(state.localBridge.alive, false);
-          assert.equal(state.localBridge.probedAt, 0);
+def test_the_page_starts_or_connects_the_bridge_then_opens_the_assistants_window():
+    _run(_script(r"""
+        (async () => {
+          // Ready, the shared window open: nothing to launch, nothing to run.
+          let view = await ensureBrowserSession({ agentId: "A" });
+          assert.equal(view.session, "default");
+          assert.equal(view.sessionAlive, true);
+          assert.equal(made("launch").length + made("run").length, 0);
+
+          // An own window that is not open yet is asked for in the
+          // assistant's session, on the Portal page of that assistant.
+          setWindowChoice("A", "own");
+          view = await ensureBrowserSession({ agentId: "A" });
+          assert.equal(view.session, "agent-A");
+          assert.equal(view.sessionAlive, true);
+          const ensure = made("run").pop();
+          assert.equal(ensure[1], "browser.session.ensure");
+          assert.deepEqual(ensure[2], { url: "https://portal.example.test/app#/assistants/A" });
+          assert.deepEqual(ensure[3], { timeoutSeconds: 60, session: "agent-A" });
+          assert.equal(made("launch").length, 0);
+
+          // No bridge: the link starts one, without the shared window when
+          // the assistant has its own, and the page waits for it on the
+          // port the link named.
+          clientCalls.length = 0;
+          bridge.state = "not_running";
+          bridge.capabilities.browser.sessions = {};
+          view = await ensureBrowserSession({ agentId: "A", port: 8767 });
+          assert.deepEqual(made("launch")[0][1], { port: 8767, startUrl: "", noBrowser: true });
+          assert.equal(made("waitFor")[0][1].port, 8767);
+          assert.equal(view.state, "ready");
+          assert.equal(view.sessionAlive, true);
+
+          // A bridge that runs without knowing this browser is connected the
+          // same way, on the port it answered on.
+          clientCalls.length = 0;
+          setWindowChoice("A", "shared");
+          bridge.state = "not_paired";
+          bridge.port = 8766;
+          view = await ensureBrowserSession({ agentId: "A" });
+          assert.deepEqual(made("launch")[0][1], { port: 8766, startUrl: "", noBrowser: false });
+          assert.equal(view.state, "ready");
+
+          // The link did not help (blocked, or refused): the error says which
+          // of the two it is, and no command is tried.
+          clientCalls.length = 0;
+          bridge.state = "not_paired";
+          bridge.afterLaunch = "not_paired";
+          view = await ensureBrowserSession({ agentId: "A" });
+          assert.equal(view.error.code, "bridge_not_paired");
+          bridge.state = "not_running";
+          bridge.afterLaunch = "not_running";
+          view = await ensureBrowserSession({ agentId: "A" });
+          assert.equal(view.error.code, "bridge_unreachable");
+          assert.equal(made("run").length, 0);
+
+          // A bridge too old for this page is not started again: it has to
+          // be replaced.
+          clientCalls.length = 0;
+          bridge.state = "outdated";
+          view = await ensureBrowserSession({ agentId: "A" });
+          assert.equal(view.error.code, "bridge_outdated");
+          assert.equal(made("launch").length, 0);
+
+          // The browser is the member's to switch on: a bridge without it
+          // has no window to open, and that is not an error.
+          clientCalls.length = 0;
+          bridge.state = "ready";
+          bridge.afterLaunch = "ready";
+          bridge.capabilities.browser.enabled = false;
+          view = await ensureBrowserSession({ agentId: "A" });
+          assert.equal(view.browserOff, true);
+          assert.equal(view.error, undefined);
+          assert.equal(made("run").length, 0);
+
+          // A window that could not be opened keeps the bridge's own error.
+          bridge.capabilities.browser.enabled = true;
+          bridge.capabilities.browser.sessions = {};
+          runResult = { ok: false, error: { code: "browser_not_found", message: "No Chrome." } };
+          view = await ensureBrowserSession({ agentId: "A" });
+          assert.equal(view.error.code, "browser_not_found");
+          assert.equal(view.sessionAlive, false);
+          console.log("ok");
+        })().catch((error) => { console.error(error); process.exit(1); });
+        """))
+
+
+def test_a_chat_post_names_what_is_switched_on_on_the_members_computer():
+    _run(_script(r"""
+        (async () => {
+          // Only the browser is on: the hint names it, and the system.
+          assert.deepEqual(chatRequestConnectors("A"), {
+            local_bridge: { client_id: "tab-1", protocol_version: 2, capabilities: ["browser"], computer: { os: "windows" } },
+          });
+
+          // Files and the terminal switched on on the member's computer: the
+          // folders they authorised, the shell and the home directory travel
+          // with the hint. Mobile recording never does: it is the Mobile
+          // testing panel's, not an assistant's.
+          bridge.capabilities.files = { enabled: true, folders: [{ path: "C:\\Users\\me\\Documents\\efp", access: "write" }, { path: "D:\\specs", access: "read" }, { access: "read" }, "junk", { path: "E:\\odd", access: "admin" }] };
+          bridge.capabilities.terminal.enabled = true;
+          const hint = chatRequestConnectors("A").local_bridge;
+          assert.deepEqual(hint.capabilities, ["browser", "files", "terminal"]);
+          assert.deepEqual(hint.computer, {
+            os: "windows",
+            shell: "powershell",
+            home: "C:\\Users\\me",
+            folders: [{ path: "C:\\Users\\me\\Documents\\efp", access: "write" }, { path: "D:\\specs", access: "read" }, { path: "E:\\odd", access: "read" }],
+          });
+          assert.equal(hint.capabilities.includes("mobile"), false);
+
+          // The browser switched off there: the chat still gets the rest.
+          bridge.capabilities.browser.enabled = false;
+          assert.deepEqual(chatRequestConnectors("A").local_bridge.capabilities, ["files", "terminal"]);
+
+          // Nothing an assistant could use is on: no connector for this chat.
+          bridge.capabilities.files.enabled = false;
+          bridge.capabilities.terminal.enabled = false;
+          assert.equal(chatRequestConnectors("A"), null);
+          bridge.capabilities.browser.enabled = true;
+
+          // No connector either while the page cannot drive the bridge, the
+          // pill is off, or the member has not enabled the connector.
+          for (const blocked of ["not_running", "outdated", "not_paired"]) {
+            bridge.state = blocked;
+            assert.equal(chatRequestConnectors("A"), null, blocked);
+          }
+          bridge.state = "ready";
+          pillOn = false;
+          assert.equal(chatRequestConnectors("A"), null);
+          pillOn = true;
+          connectorEnabled = false;
+          assert.equal(chatRequestConnectors("A"), null);
+          connectorEnabled = true;
+          assert.equal(chatRequestConnectors("A").local_bridge.protocol_version, 2);
+
+          // Mobile recording, for the Connectors panel: on with mobile-auto
+          // next to the bridge, on without it, or switched off there.
+          assert.equal(mobileState(window.efpBridge.view()), "ready");
+          bridge.capabilities.mobile.available = false;
+          assert.equal(mobileState(window.efpBridge.view()), "no_mobile_auto");
+          bridge.capabilities.mobile.enabled = false;
+          assert.equal(mobileState(window.efpBridge.view()), "off");
+          bridge.state = "not_paired";
+          assert.equal(mobileState(window.efpBridge.view()), "");
+          console.log("ok");
+        })().catch((error) => { console.error(error); process.exit(1); });
+        """))
+
+
+def test_the_pill_says_what_a_click_does_in_each_state_of_the_bridge():
+    _run(_script(r"""
+        const CAPABILITY_LABELS = { browser: "Browser", files: "Files", terminal: "Terminal", mobile: "Mobile recording" };
+        const applied = [];
+        function toggleElements() { return {}; }
+        function applyToggleView(view) { applied.push(view); }
+        function renderWindowPopover() {}
+        (async () => {
+          const last = () => applied[applied.length - 1];
+          // On for the chat, the bridge ready: the pill is a switch, and its
+          // title names what the assistant can use on this computer.
+          bridge.capabilities.terminal.enabled = true;
+          await renderToggle();
+          assert.equal(last().mode, "on");
+          assert.equal(last().label, "Local bridge");
+          assert.equal(Boolean(last().empty), false);
+          assert.equal(last().title, "The assistant can use your computer in this chat: Browser, Terminal. Click to switch off.");
+
+          // Ready, but nothing an assistant could use is switched on there:
+          // still a switch, shown muted, and the title says where to look.
+          bridge.capabilities.browser.enabled = false;
+          bridge.capabilities.terminal.enabled = false;
+          await renderToggle();
+          assert.equal(last().mode, "on");
+          assert.equal(last().empty, true);
+          assert.match(last().title, /Nothing is switched on in the bridge settings/);
+          bridge.capabilities.browser.enabled = true;
+
+          // No bridge: a click starts it, and the page looks again by itself.
+          bridge.state = "not_running";
+          await renderToggle();
+          assert.equal(last().mode, "offline");
+          assert.equal(last().label, "Start local bridge");
+          assert.deepEqual(timers, [15000]);
+
+          // A bridge too old for this page: a click leads to the download.
+          bridge.state = "outdated";
+          await renderToggle();
+          assert.equal(last().mode, "outdated");
+          assert.equal(last().label, "Update local bridge");
+
+          // A bridge that does not know this browser: a click connects it.
+          bridge.state = "not_paired";
+          await renderToggle();
+          assert.equal(last().mode, "connect");
+          assert.equal(last().label, "Connect local bridge");
+          assert.equal(timers.length, 1, "one look pending, however often the pill is drawn");
+
+          // The bridge answers again: the pending look is dropped.
+          bridge.state = "ready";
+          await renderToggle();
+          assert.equal(last().mode, "on");
+          assert.equal(offlineRecheck, null);
+
+          // Which window the assistant drives travels with every state that
+          // has a bridge to talk about.
+          setWindowChoice("A", "own");
+          await renderToggle();
+          assert.equal(last().own, true);
+
+          // Off for this chat: a plain pill with its name; no probe is needed.
+          pillOn = false;
+          const probes = made("probe").length;
+          await renderToggle();
+          assert.equal(last().mode, "off");
+          assert.equal(last().label, "Local bridge");
+          assert.equal(last().own, true);
+          assert.equal(made("probe").length, probes);
+
+          // The connector is not enabled in the Portal: a click sets it up.
+          connectorEnabled = false;
+          await renderToggle();
+          assert.equal(last().mode, "setup");
+          assert.equal(last().label, "Set up local bridge");
+
+          // Without the feature the pill is not shown at all.
+          state.featureEnabled = false;
+          await renderToggle();
+          assert.equal(last().mode, "hidden");
+          console.log("ok");
+        })().catch((error) => { console.error(error); process.exit(1); });
+        """))
+
+
+def test_the_panel_lists_what_is_on_and_links_to_the_bridges_own_settings():
+    _run(_script(r"""
+        (async () => {
+          const view = () => window.efpBridge.view();
+          bridge.capabilities.files = { enabled: true, folders: [{ path: "a", access: "read" }, { path: "b", access: "write" }] };
+          bridge.capabilities.terminal = { enabled: true, shell: "zsh" };
+          assert.deepEqual(capabilityStatus("browser", view()), { text: "On", tone: "ok" });
+          assert.deepEqual(capabilityStatus("files", view()), { text: "On, 2 folders", tone: "ok" });
+          assert.deepEqual(capabilityStatus("terminal", view()), { text: "On, zsh", tone: "ok" });
+          bridge.capabilities.files = { enabled: true, folders: [{ path: "a", access: "read" }] };
+          assert.equal(capabilityStatus("files", view()).text, "On, 1 folder");
+          bridge.capabilities.terminal.enabled = false;
+          assert.deepEqual(capabilityStatus("terminal", view()), { text: "Off", tone: "" });
+          // A bridge the page cannot drive says nothing about what is on.
+          bridge.state = "not_paired";
+          assert.deepEqual(capabilityStatus("browser", view()), { text: "\u2013", tone: "" });
+          bridge.state = "ready";
+
+          // One line per capability, each filled in place.
+          const lines = ["browser", "files", "terminal"].map((name) => ({ dataset: { bridgeCapabilityState: name }, textContent: "" }));
+          const attrs = {};
+          const classes = new Set();
+          const link = {
+            setAttribute: (name, value) => { attrs[name] = value; },
+            removeAttribute: (name) => { delete attrs[name]; },
+            classList: { toggle: (name, on) => { if (on) classes.add(name); else classes.delete(name); } },
+          };
+          const root = { querySelectorAll: (selector) => (selector === "[data-bridge-capability-state]" ? lines : selector === "[data-bridge-settings-link]" ? [link] : []) };
+          renderCapabilityLines(root, view());
+          assert.deepEqual(lines.map((line) => `${line.dataset.bridgeCapabilityState}=${line.textContent}:${line.dataset.tone}`), ["browser=On:ok", "files=On, 1 folder:ok", "terminal=Off:"]);
+
+          // The settings are the bridge's own page, on the member's
+          // computer; with no bridge to open it on the link leads nowhere.
+          renderSettingsLinks(root, view());
+          assert.equal(attrs.href, "http://127.0.0.1:8765/settings");
+          assert.equal("aria-disabled" in attrs, false);
+          assert.equal(classes.has("is-disabled"), false);
+          bridge.state = "not_running";
+          renderSettingsLinks(root, view());
+          assert.equal("href" in attrs, false);
+          assert.equal(attrs["aria-disabled"], "true");
+          assert.equal(classes.has("is-disabled"), true);
           console.log("ok");
         })().catch((error) => { console.error(error); process.exit(1); });
         """))
@@ -379,6 +597,9 @@ popover.querySelector = (selector) => (selector.endsWith(":checked") ? [shared, 
 button.dataset.state = "on";
 const rendered = [];
 function renderWindowPopover(agentId) { rendered.push(agentId); }
+// Opening the panel asks the bridge again; the stub never answers, so each
+// case reads the draw made at once.
+function probeLocalBridge() { return new Promise(() => {}); }
 const choices = [];
 function onWindowChoice(choice) { choices.push(choice); }
 function openAssistantWindow() {}
@@ -454,13 +675,16 @@ def test_the_window_panel_opens_by_click_and_closes_on_escape_or_a_click_elsewhe
         own.fire("focusout", { relatedTarget: elsewhere });
         assert.equal(windowPopoverOpen(), false);
 
-        // The arrow is the pill's other half once there is a window to talk
-        // about (on, off, or offline); before the connector is set up the
-        // pill is a single button and the arrow opens nothing. The pill
-        // reads "Browser" unless a label says otherwise; which window the
-        // assistant drives shows as the icon and in the arrow's label.
-        applyToggleView({ mode: "on", label: "Browser" });
-        assert.equal(text.textContent, "Browser");
+        // The arrow is the pill's other half once there is a bridge to talk
+        // about (on, off, offline, to connect, to update); before the
+        // connector is set up the pill is a single button and the arrow opens
+        // nothing. The pill reads "Local bridge" unless a label says
+        // otherwise; which window the assistant drives shows as the icon and
+        // in the arrow's label.
+        applyToggleView({ mode: "on", label: "Local bridge" });
+        assert.equal(text.textContent, "Local bridge");
+        assert.equal(button.getAttribute("aria-pressed"), "true");
+        assert.equal(button.classList.contains("is-muted"), false);
         assert.equal(menu.classList.contains("hidden"), false);
         assert.equal(wrap.classList.contains("has-menu"), true);
         assert.equal(menu.dataset.state, "on");
@@ -470,14 +694,19 @@ def test_the_window_panel_opens_by_click_and_closes_on_escape_or_a_click_elsewhe
         assert.equal(iconOwn.classList.contains("hidden"), true);
         menu.fire("click", { detail: 1 });
         assert.equal(windowPopoverOpen(), true);
-        applyToggleView({ mode: "on", own: true, label: "Browser" });
-        assert.equal(text.textContent, "Browser");
+        applyToggleView({ mode: "on", own: true, label: "Local bridge" });
+        assert.equal(text.textContent, "Local bridge");
         assert.equal(menu.title, "Browser window: own");
         assert.equal(menu.getAttribute("aria-label"), "Browser window: own");
         assert.equal(iconShared.classList.contains("hidden"), true);
         assert.equal(iconOwn.classList.contains("hidden"), false);
-        applyToggleView({ mode: "setup", label: "Set up browser" });
-        assert.equal(text.textContent, "Set up browser");
+        // On for the chat with nothing switched on on the computer: still
+        // "on" (a click switches it off), but muted.
+        applyToggleView({ mode: "on", empty: true });
+        assert.equal(button.getAttribute("aria-pressed"), "true");
+        assert.equal(button.classList.contains("is-muted"), true);
+        applyToggleView({ mode: "setup", label: "Set up local bridge" });
+        assert.equal(text.textContent, "Set up local bridge");
         assert.equal(menu.classList.contains("hidden"), true);
         assert.equal(wrap.classList.contains("has-menu"), false);
         assert.equal(windowPopoverOpen(), false);
@@ -485,12 +714,20 @@ def test_the_window_panel_opens_by_click_and_closes_on_escape_or_a_click_elsewhe
         assert.equal(iconOwn.classList.contains("hidden"), true);
         menu.fire("click", { detail: 1 });
         assert.equal(windowPopoverOpen(), false);
-        applyToggleView({ mode: "offline", own: true, label: "Start browser" });
-        assert.equal(text.textContent, "Start browser");
+        applyToggleView({ mode: "offline", own: true, label: "Start local bridge" });
+        assert.equal(text.textContent, "Start local bridge");
         assert.equal(menu.classList.contains("hidden"), false);
         assert.equal(iconOwn.classList.contains("hidden"), false);
+        for (const mode of ["connect", "outdated"]) {
+          applyToggleView({ mode, label: mode });
+          assert.equal(button.dataset.state, mode);
+          assert.equal(button.getAttribute("aria-pressed"), "false");
+          assert.equal(button.classList.contains("is-muted"), true);
+          assert.equal(menu.classList.contains("hidden"), false, "the panel says what is wrong and links to the settings");
+        }
         applyToggleView({ mode: "off" });
-        assert.equal(text.textContent, "Browser");
+        assert.equal(text.textContent, "Local bridge");
+        assert.equal(button.classList.contains("is-muted"), false);
         assert.equal(iconShared.classList.contains("hidden"), false);
         console.log("ok");
         """))

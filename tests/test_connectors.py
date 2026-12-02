@@ -414,10 +414,22 @@ def test_connector_panel_renders_guided_steps(db_session, users, monkeypatch):
         assert response.status_code == 200, response.text
         html = response.text
         assert 'id="connector-panel-root"' in html
-        assert "Step 1" in html and "Step 2" in html
-        # The local bridge's two capabilities, each with its own card.
-        assert "Local bridge" in html and "Browser automation" in html and "Mobile recording" in html
+        assert "Step 1" in html and "Step 2" in html and "Step 3" in html
+        # What the bridge may do is chosen on the member's own computer: the
+        # panel names the four things, shows which are switched on (filled in
+        # by the page from the bridge's /ping), and links to the bridge's
+        # settings page; it has no switch of its own for any of them.
+        assert "Local bridge" in html and "Choose what the bridge may do" in html and "Mobile recording" in html
+        for capability in ("browser", "files", "terminal"):
+            assert f'data-bridge-capability-state="{capability}"' in html
         assert 'data-connector-status="mobile"' in html and 'href="#/connectors/browserstack"' in html
+        assert html.count("data-bridge-settings-link") == 1 and 'target="_blank" rel="noopener noreferrer" aria-disabled="true"' in html
+        assert 'data-connector-field="files"' not in html and 'data-connector-field="terminal"' not in html
+        # The start link also pairs the bridge with this browser, and where
+        # the link is blocked the same link is a command to run by hand.
+        assert "data-connector-launch-label" in html and "data-connector-launch-command" in html
+        assert 'data-connector-action="copy-command"' in html and "The link is blocked on this computer" in html
+        assert "In your chats" in html and "Browser automation" not in html
         # The installer asks for no address: the Start bridge link carries it.
         assert "efp-bridge register</code>" in html and "register --origin" not in html and "browser serve" not in html
         assert "when it asks for the Portal address" not in html and "it asks nothing" in html
@@ -457,10 +469,12 @@ def test_app_page_exposes_connectors_menu_when_enabled():
     # with the choice as radios and a way to open that window.
     toggle = html[html.index('id="composer-browser-toggle"'):html.index('id="composer-browser-menu"')]
     assert "aria-haspopup" not in toggle and "aria-expanded" not in toggle
-    # The pill's icon says which window the assistant drives (the globe for
-    # the shared window, a window for its own); its text stays "Browser".
+    # The pill's icon says which browser window the assistant drives (the
+    # globe for the shared window, a window for its own); its text stays
+    # "Local bridge".
     assert 'data-lucide="globe" data-browser-icon="shared"' in toggle
     assert 'data-lucide="app-window" data-browser-icon="own" class="w-4 h-4 hidden"' in toggle
+    assert '<span id="composer-browser-toggle-text">{{ t("Local bridge") }}</span>' in toggle
     menu = html[html.index('id="composer-browser-menu"'):html.index('id="composer-browser-popover"')]
     assert 'aria-haspopup="dialog"' in menu and 'aria-expanded="false"' in menu
     assert 'aria-controls="composer-browser-popover"' in menu and 'data-lucide="chevron-down"' in menu
@@ -468,6 +482,18 @@ def test_app_page_exposes_connectors_menu_when_enabled():
     assert html.count('name="composer-browser-window"') == 2
     assert 'value="shared" checked' in html and 'value="own"' in html
     assert "data-browser-window-open" in html and "data-browser-window-state" in html
+    # The panel starts with what is switched on on the member's computer (one
+    # line per capability an assistant can be offered, always there) and
+    # links to the bridge's own settings page; mobile recording is the Mobile
+    # testing panel's and has no line here.
+    popover = html[html.index('id="composer-browser-popover"'):]
+    popover = popover[:popover.index("{% endif %}")]
+    for capability in ("browser", "files", "terminal"):
+        assert popover.count(f'data-bridge-capability-state="{capability}"') == 1
+    assert 'data-bridge-capability-state="mobile"' not in popover
+    assert popover.count("data-bridge-settings-link") == 1 and 'rel="noopener noreferrer"' in popover
+    # The one client of the bridge loads ahead of its two users.
+    assert html.index("js/connectors/bridge_client.js") < html.index("js/mobile_testing.js") < html.index("js/connectors/local_bridge.js")
 
 
 def test_browser_window_panel_opens_by_click_not_hover():
@@ -507,11 +533,12 @@ def test_browser_pill_keeps_its_name_and_says_what_a_click_does():
     js = Path("app/static/js/connectors/local_bridge.js").read_text(encoding="utf-8")
     css = Path("app/static/css/app.css").read_text(encoding="utf-8")
     html = Path("app/templates/app.html").read_text(encoding="utf-8")
-    # On or off, the pill reads "Browser", like the other composer pills: the
-    # tint says which (aria-pressed for a screen reader), so neither a state
-    # word nor a window suffix is in the text.
-    for label in ('t("Browser on")', 't("Browser off")', 'own window")'):
+    # On or off, the pill reads "Local bridge", like the other composer pills:
+    # the tint says which (aria-pressed for a screen reader), so neither a
+    # state word nor a window suffix is in the text.
+    for label in ('t("Browser on")', 't("Browser off")', 't("Local bridge on")', 't("Local bridge off")', 'own window")'):
         assert label not in js
+    assert 'label: t("Local bridge")' in js and 'label: t("Browser")' not in js
     # Off is a plain pill, like Attach; only on is tinted. On is not colour
     # alone: it is set heavier too, and keeps a cue of its own where the
     # system replaces colours.
@@ -521,9 +548,14 @@ def test_browser_pill_keeps_its_name_and_says_what_a_click_does():
     forced = css.index("@media (forced-colors: active)", on_rule_start)
     assert '.composer-connector-toggle[data-state="on"]' in css[forced:css.index("}", forced)]
     # The text changes only where a click does something other than
-    # switching: setting the connector up, starting the browser.
-    assert 't("Set up browser")' in js and 't("Start browser")' in js
+    # switching: setting the connector up, starting the bridge, connecting a
+    # bridge that does not know this browser, replacing one that is too old.
+    # Those states are dashed like the others in which a click is not a switch.
+    for label in ('t("Set up local bridge")', 't("Start local bridge")', 't("Connect local bridge")', 't("Update local bridge")'):
+        assert label in js, label
     assert 't("Local bridge offline")' not in js
+    for state in ("offline", "setup", "connect", "outdated"):
+        assert f'.composer-connector-toggle[data-state="{state}"]' in css
     # Which window the assistant drives shows as the pill's icon and in the
     # arrow's label, not in the text; the panel calls the two windows
     # "Shared window" and "Own window".
@@ -532,11 +564,17 @@ def test_browser_pill_keeps_its_name_and_says_what_a_click_does():
     assert 't("Shared window")' in html and 't("Own window")' in html
     assert "Own window for this assistant" not in html and "Shared EFP window" not in html
     # Implementation words stay out of the panel: a member picks a window,
-    # not a bridge session, a Chrome profile or an EFP anything.
+    # not a session, a Chrome profile or an EFP anything. The bridge is named
+    # only where it is the thing meant: its own settings.
     popover_start = html.index('id="composer-browser-popover"')
     popover = html[popover_start:html.index("{% endif %}", popover_start)]
-    for word in ("EFP", "Chrome", "profile", "bridge"):
+    for word in ("EFP", "Chrome", "profile", "session"):
         assert word not in popover
+    import re
+
+    shown = re.findall(r"""t\(["'](.*?)["']\)""", popover)
+    assert "Bridge settings" in shown
+    assert [text for text in shown if "bridge" in text.lower()] == ["Bridge settings"]
 
 
 # ---------------------------------------------------------------------------
@@ -557,7 +595,17 @@ def test_proxy_injects_only_enabled_connectors(monkeypatch):
         "message": "hi",
         "metadata": {"portal_user": {"id": "7"}},
         "connectors": {
-            "local_bridge": {"client_id": "tab-7f3a9c", "protocol_version": 1},
+            "local_bridge": {
+                "client_id": "tab-7f3a9c",
+                "protocol_version": 2,
+                "capabilities": ["terminal", "browser", "files"],
+                "computer": {
+                    "os": "windows",
+                    "shell": "powershell",
+                    "home": "C:\\Users\\me",
+                    "folders": [{"path": "C:\\Users\\me\\Documents\\efp", "access": "write"}],
+                },
+            },
             "other": {"client_id": "tab-7f3a9c"},
         },
     }
@@ -567,16 +615,25 @@ def test_proxy_injects_only_enabled_connectors(monkeypatch):
         "local_bridge": {
             "enabled": True,
             "client_id": "tab-7f3a9c",
-            "protocol_version": 1,
+            "protocol_version": 2,
+            # In the contract's order, each once.
+            "capabilities": ["browser", "files", "terminal"],
+            "computer": {
+                "os": "windows",
+                "shell": "powershell",
+                "home": "C:\\Users\\me",
+                "folders": [{"path": "C:\\Users\\me\\Documents\\efp", "access": "write"}],
+            },
             "config": {"auto_enable_in_new_chats": True, "preferred_port": 8765},
         }
     }
-    assert result["metadata"]["enable_browser_tool"] is True
+    # Protocol 1's flag is gone: the runtime offers the tool of each capability.
+    assert "enable_browser_tool" not in result["metadata"]
     assert result["metadata"]["portal_user"] == {"id": "7"}
 
 
 def test_proxy_drops_connectors_the_member_has_not_enabled(monkeypatch):
-    payload = {"metadata": {}, "connectors": {"local_bridge": {"client_id": "tab-1"}}}
+    payload = {"metadata": {}, "connectors": {"local_bridge": {"client_id": "tab-1", "protocol_version": 2, "capabilities": ["browser"]}}}
     result = _injected(monkeypatch, payload, {})
     assert "connectors" not in result["metadata"]
     assert "enable_browser_tool" not in result["metadata"]
@@ -585,11 +642,73 @@ def test_proxy_drops_connectors_the_member_has_not_enabled(monkeypatch):
 def test_proxy_rejects_bad_client_ids_and_spoofed_metadata(monkeypatch):
     payload = {
         "metadata": {"connectors": {"local_bridge": {"enabled": True, "client_id": "spoof"}}, "enable_browser_tool": True},
-        "connectors": {"local_bridge": {"client_id": "not valid!"}},
+        "connectors": {"local_bridge": {"client_id": "not valid!", "protocol_version": 2, "capabilities": ["browser"]}},
     }
     result = _injected(monkeypatch, payload, {"local_bridge": {}})
     assert "connectors" not in result["metadata"]
     assert "enable_browser_tool" not in result["metadata"]
+
+
+@pytest.mark.parametrize(
+    "hint",
+    [
+        {"client_id": "tab-1"},  # a page that predates protocol 2
+        {"client_id": "tab-1", "protocol_version": 1, "capabilities": ["browser"]},
+        {"client_id": "tab-1", "protocol_version": True, "capabilities": ["browser"]},
+        {"client_id": "tab-1", "protocol_version": "2", "capabilities": ["browser"]},
+        {"client_id": "tab-1", "protocol_version": 2},
+        {"client_id": "tab-1", "protocol_version": 2, "capabilities": []},
+        {"client_id": "tab-1", "protocol_version": 2, "capabilities": "browser"},
+        # Mobile recording is the Mobile testing panel's, never an assistant's.
+        {"client_id": "tab-1", "protocol_version": 2, "capabilities": ["mobile", "shell", 7]},
+    ],
+)
+def test_proxy_omits_a_local_bridge_hint_that_offers_nothing(monkeypatch, hint):
+    result = _injected(monkeypatch, {"metadata": {}, "connectors": {"local_bridge": hint}}, {"local_bridge": {}})
+    assert "connectors" not in result["metadata"]
+
+
+def test_proxy_bounds_what_the_page_says_about_the_computer(monkeypatch):
+    long_path = "C:\\" + "a" * 400
+    folders = [{"path": f"/home/me/f{i}", "access": "read"} for i in range(40)]
+    hint = {
+        "client_id": "tab-1",
+        "protocol_version": 3,
+        "capabilities": ["files", "files", "mobile", "terminal"],
+        "computer": {
+            "os": "beos",
+            "shell": "PowerShell; rm -rf /",
+            "home": long_path,
+            "folders": [
+                {"path": long_path, "access": "write"},
+                {"path": "/home/me/notes", "access": "admin"},
+                {"path": "", "access": "read"},
+                {"path": "/home/me/line\nbreak", "access": "read"},
+                "not a folder",
+                {"path": "  /home/me/docs  ", "access": "write", "extra": "dropped"},
+                *folders,
+            ],
+            "hostname": "my-laptop",
+        },
+        "config": {"preferred_port": 1},
+        "enabled": False,
+    }
+    result = _injected(monkeypatch, {"metadata": {}, "connectors": {"local_bridge": hint}}, {"local_bridge": {"preferred_port": 8765}})
+    entry = result["metadata"]["connectors"]["local_bridge"]
+    assert entry["enabled"] is True and entry["protocol_version"] == 3
+    assert entry["capabilities"] == ["files", "terminal"]
+    # Whatever does not fit is dropped, never repaired; nothing else rides along.
+    assert set(entry["computer"]) == {"folders"}
+    assert entry["computer"]["folders"][0] == {"path": "/home/me/docs", "access": "write"}
+    assert len(entry["computer"]["folders"]) == 32
+    assert all(set(folder) == {"path", "access"} for folder in entry["computer"]["folders"])
+    # The settings are the member's saved ones, not the page's.
+    assert entry["config"] == {"preferred_port": 8765}
+    assert set(entry) == {"enabled", "client_id", "protocol_version", "capabilities", "computer", "config"}
+
+    # A hint without a usable computer block still names its capabilities.
+    bare = _injected(monkeypatch, {"metadata": {}, "connectors": {"local_bridge": {"client_id": "tab-1", "protocol_version": 2, "capabilities": ["browser"], "computer": "windows"}}}, {"local_bridge": {}})
+    assert bare["metadata"]["connectors"]["local_bridge"]["computer"] == {}
 
 
 def test_proxy_survives_service_failure(monkeypatch):
@@ -600,7 +719,7 @@ def test_proxy_survives_service_failure(monkeypatch):
         raise RuntimeError("db down")
 
     monkeypatch.setattr(service_module, "enabled_connectors_for_user", _boom)
-    payload = {"metadata": {}, "connectors": {"local_bridge": {"client_id": "tab-1"}}}
+    payload = {"metadata": {}, "connectors": {"local_bridge": {"client_id": "tab-1", "protocol_version": 2, "capabilities": ["browser"]}}}
     result = proxy._inject_connectors_metadata(payload, db=None, user=type("U", (), {"id": 1})())
     assert result["metadata"] == {}
 

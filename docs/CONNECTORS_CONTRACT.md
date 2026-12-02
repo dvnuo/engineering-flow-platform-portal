@@ -1,12 +1,15 @@
 # Connectors Contract (Portal ↔ Runtime ↔ Local bridge)
 
-Status: v1 (protocol_version 1). Companion to the [Portal / Runtime Contract](PORTAL_RUNTIME_CONTRACT.md). Connectors
+Status: v2 (protocol_version 2). Companion to the [Portal / Runtime Contract](PORTAL_RUNTIME_CONTRACT.md). Connectors
 are the one place a member configures what their assistants can reach. There are two kinds (registry:
 `app/services/connector_registry.py`): **settings** connectors for services the assistant signs in to from its pod
 (the model provider, Jira, GitHub, AWS, ...; see §7.1), and **local** connectors for a program on the member's own PC.
-The first local connector type is `local_bridge`. Sections 1–6 and 9–11 describe the local transport. Every
+The one local connector type is `local_bridge`. Sections 1–6 and 9–11 describe the local transport. Every
 transport-level name there is connector-type agnostic, so further local types only add a registry entry and a
 page module.
+
+Version 2 is not compatible with version 1: the page, the runtime and the bridge are deployed together, and a member
+with a version 1 bridge is asked to install the current one (§10).
 
 For installation and use, see the [Beginner Guide](BEGINNER_GUIDE.md). Portal code implements the page, proxy, and settings portions below. Runtime tool behavior and the loopback HTTP service are companion requirements implemented in the runtime/tools repositories; a Portal-only smoke test cannot validate them end to end.
 
@@ -18,8 +21,11 @@ For installation and use, see the [Beginner Guide](BEGINNER_GUIDE.md). Portal co
 | connector_type | Stable string id, e.g. `local_bridge`, `jira`, `llm`. |
 | kind | `local` (needs the chat page as a bridge to the user's machine) or `settings` (the runtime talks to the service directly with credentials delivered through the pod Secret at boot). |
 | client_id | Random id generated per Portal browser tab (`sessionStorage`). Identifies which tab (and therefore which machine) executes local requests for one chat turn. |
-| session | The browser session on the member's computer a bridge command runs in: `default`, the shared EFP window, or `agent-<assistant id>` when the member gave that assistant an own window (the panel behind the arrow next to the composer's Browser pill; kept per assistant in `localStorage`). The bridge creates a session it has not seen on its first command, as a separate Chrome window and profile. |
-| bridge | The page-side dispatcher plus the local program it talks to. For `local_bridge` (shown as **Local bridge**) the local program is `efp-bridge` from `engineering-flow-platform-tools` (its `docs/BRIDGE.md`): browser automation for the runtime's `browser` tool, and mobile recording, which the Mobile testing panel calls directly. |
+| bridge | The page-side client plus the local program it talks to: `efp-bridge` from `engineering-flow-platform-tools`. Its HTTP API, its permissions and its settings page are specified in that repository's `docs/BRIDGE.md`; this document says what the Portal and the runtime do with it. |
+| capability | One of the four things the bridge can do on the member's computer: `browser` (a Chrome window that belongs to EFP), `mobile` (recording, used by the Mobile testing panel, never by an assistant), `files` (the folders the member authorised), `terminal` (command lines in the member's shell). The member switches each one on or off on the bridge's own settings page, on their computer; neither the Portal nor an assistant can. |
+| pairing key | A random string the page keeps per browser profile (`localStorage`) and hands the bridge in the start link. The bridge answers nothing but `/ping` without it. |
+| session | The browser session on the member's computer a `browser.*` command runs in: `default`, the shared EFP window, or `agent-<assistant id>` when the member gave that assistant an own window (the panel behind the arrow next to the composer's Local bridge pill; kept per assistant in `localStorage`). |
+| job | What every bridge command is. One that outlasts a request (a long command line, a build upload, a command waiting for the member's confirmation) is followed by its id. |
 
 ## 1. Chat request (page → Portal)
 
@@ -30,19 +36,26 @@ The page adds a **top-level** `connectors` object to `POST /a/{agent_id}/api/cha
 {
   "message": "...", "session_id": "...", "request_id": "...",
   "connectors": {
-    "local_bridge": { "client_id": "tab-7f3a9c", "protocol_version": 1 }
+    "local_bridge": {
+      "client_id": "tab-7f3a9c", "protocol_version": 2,
+      "capabilities": ["browser", "files", "terminal"],
+      "computer": { "os": "windows", "shell": "powershell", "home": "C:\\Users\\me",
+                    "folders": [ { "path": "C:\\Users\\me\\Documents\\efp", "access": "write" } ] }
+    }
   }
 }
 ```
 
 Rules
 - Only local connector types the user has **enabled** in Connectors are sent. Settings connectors never travel in this object; they reach the runtime through the pod Secret (§7.1).
-- The current Local bridge page also requires a Chromium browser, the chat's **Browser** toggle switched on, and a reachable bridge. Keep the originating Portal tab open while a request is running.
+- The Local bridge page also requires a Chromium browser, the chat's **Local bridge** pill switched on, and a bridge that is reachable, paired, and speaks protocol 2. Keep the originating Portal tab open while a request is running.
+- `capabilities` are the bridge capabilities switched on on the member's computer, as the page last read them from `/ping`, without `mobile`. An empty list sends no connector.
+- `computer` is what the assistant needs to address that computer: `os` (`windows`, `darwin`, `linux`), the default `shell` and `home` when the terminal is on, and the authorised `folders` when files are on. It comes from `/ping` as well.
 - `client_id`: 1–64 chars, `[A-Za-z0-9_-]`.
 - Absent or invalid `connectors` means "no connectors for this turn".
 - The same top-level object rides on `POST /a/{agent_id}/api/sessions/{session_id}/question/respond` and
   `.../permission/respond` (sent by `interactive_input.js`): an answer to a card resumes the parked turn on a
-  request of its own, and the resumed run can reach the member's browser only if the answering tab is named again.
+  request of its own, and the resumed run can reach the member's computer only if the answering tab is named again.
 
 ## 2. Runtime metadata injected by Portal (Portal → runtime)
 
@@ -55,34 +68,44 @@ server-trusted form into the runtime execution metadata:
     "local_bridge": {
       "enabled": true,
       "client_id": "tab-7f3a9c",
-      "protocol_version": 1,
+      "protocol_version": 2,
+      "capabilities": ["browser", "files", "terminal"],
+      "computer": { "os": "windows", "shell": "powershell", "home": "C:\\Users\\me",
+                    "folders": [ { "path": "C:\\Users\\me\\Documents\\efp", "access": "write" } ] },
       "config": { "auto_enable_in_new_chats": true, "preferred_port": 8765 }
     }
-  },
-  "enable_browser_tool": true
+  }
 }
 ```
 
 - A type that is not enabled for the user is **omitted** (not `enabled:false`).
-- `enable_browser_tool` is set only when `connectors.local_bridge` is present and the
-  request is interactive chat. Runtime treats it like `enable_question_tool`.
+- `capabilities` keeps only `browser`, `files` and `terminal`, each once; a hint without any of them, or with a
+  `protocol_version` below 2, is omitted like a disabled type. `computer` is kept as data, bounded: `os` one of the
+  three names, `shell` at most 32 characters of `[a-z0-9_-]`, `home` and each folder `path` at most 400 characters,
+  at most 32 folders, `access` `read` or `write`; anything else is dropped. The values are the page's and the runtime
+  treats them as such: they decide which tools an assistant is offered and what its prompt says about the computer,
+  never what the bridge allows.
+- There is no `enable_browser_tool`: the runtime offers the tool of each capability listed (§3), for interactive chat only.
 - The proxy gives the two respond posts of §1 the same treatment as a chat post: client `metadata` is
   dropped, the server-owned runtime metadata, identity, and the session's run settings go in, then the
   connectors are injected. The runtime also keeps the parked turn's connectors (`pending_input_context` in
-  session metadata, written when a run stops on a card) and falls back to them when an answer names none,
-  so a Portal that predates this still resumes the turn with the browser tool; an answer that names
-  connectors wins, since it says which tab is answering.
-- `config` comes from the member's saved server-side settings, not from the submitted hint. A non-integer or missing `protocol_version` defaults to 1; Portal does not otherwise negotiate the version here.
+  session metadata, written when a run stops on a card) and falls back to them when an answer names none; an
+  answer that names connectors wins, since it says which tab is answering.
+- `config` comes from the member's saved server-side settings, not from the submitted hint.
 
-## 3. Runtime tool `browser`
+## 3. Runtime tools
 
-Registered by the runtime when `enable_browser_tool` is true (always visible to the
-model in that case, even under an `enabled_tools` allowlist).
+The runtime registers one tool per capability in `connectors.local_bridge.capabilities` (always visible to the model
+in that case, even under an `enabled_tools` allowlist): `browser`, `local_files`, `local_terminal`. Each takes
 
-Arguments
 ```json
 { "action": "page.snapshot", "params": { "target_id": "…" }, "timeout_seconds": 60 }
 ```
+
+and sends the page a connector request (§4) whose `action` is the bridge command: the tool's action with the
+capability in front (`browser.page.snapshot`, `files.read`, `terminal.run`), except where a row below says otherwise.
+
+### 3.1 `browser`
 
 | action | params | notes |
 |---|---|---|
@@ -98,38 +121,75 @@ Arguments
 | `page.extract` | `selector` | |
 | `page.table` | `selector?` | |
 | `page.wait` | `selector?` or `text?`, `timeout_seconds?` | |
-| `page.click` | `ref` or `selector` | |
+| `page.click` | `ref` or `selector` | a click on a control with consequences (submit, delete, pay, send, ...) waits for the member's confirmation on their side (§6); there is no `yes` |
 | `page.type` | `ref` or `selector`, `text` | |
 | `page.select` | `ref` or `selector`, `value` | |
 | `page.check` / `page.uncheck` | `ref` or `selector` | |
 | `page.press` | `key`, optional `ref` or `selector` | |
-| `page.upload` | `ref` or `selector`, `files: ["output/report.pdf"]` (workspace-relative, at most 10, each within `EFP_MAX_UPLOAD_MB`), `clear?` | the runtime checks each file against the workspace and sends `files: [{path, name, bytes}]` to the page, which stages the bytes on the bridge (section 6) and runs the command with `file_ids`; returns `{file_count, files: [{id, name, bytes}], selector, title, url}`; tool errors `file_not_found`, `file_outside_workspace`, `file_too_large`, `too_many_files`, `no_workspace`; page errors `bridge_outdated`, `file_fetch_failed`; bridge errors `file_not_staged`, `payload_too_large` |
+| `page.upload` | `ref` or `selector`, `files: ["output/report.pdf"]` (workspace-relative, at most 10, each within `EFP_MAX_UPLOAD_MB`), `clear?` | the runtime checks each file against the workspace and sends `files: [{path, name, bytes}]` to the page, which stages the bytes on the bridge (§6) and runs the command with `file_ids`; returns `{file_count, files: [{id, name, bytes}], selector, title, url}`; tool errors `file_not_found`, `file_outside_workspace`, `file_too_large`, `too_many_files`, `no_workspace`; page errors `file_fetch_failed`; bridge errors `file_not_staged`, `payload_too_large` |
 | `page.screenshot` | `target_id?, full_page?` | returns `{mime:"image/jpeg", base64, width, height}`; longest side ≤ 1280 |
-| `workflow.run` | `workflow: "<skill>/workflow.yaml"` (read from the workspace, else from a discovered skill directory) or `workflow_yaml`, `vars?: {name: value}`, `files?: {var: "workspace/path" \| ["workspace/path", …]}` (a list stages several files for one variable), `max_total_bytes?` (the sum of the files' sizes, `files_too_large` above it), `yes?`, `dry_run?`, `continue_on_error?`, `target_id?` | the runtime sends `{workflow_yaml, vars, files: [{var, path, name, bytes}], yes, dry_run, continue_on_error, workflow?, target_id?}` (one entry per file; a list variable repeats its `var`); the page stages the files and merges their ids into `vars` before running, the ids of one variable joined with commas, which the bridge splits; returns the bridge's workflow result (`pass, status, steps[], failed_step, duration_ms`); a failed playbook is `workflow_failed` with the result as `error.data`, which the tool renders step by step; default `timeout_seconds` 90; tool errors `workflow_not_found`, `workflow_too_large`, `files_too_large`, plus the file errors above |
+| `workflow.run` | `workflow: "<skill>/workflow.yaml"` (read from the workspace, else from a discovered skill directory) or `workflow_yaml`, `vars?: {name: value}`, `files?: {var: "workspace/path" \| ["workspace/path", …]}`, `max_total_bytes?`, `dry_run?`, `continue_on_error?`, `target_id?` | the runtime sends `{workflow_yaml, vars, files: [{var, path, name, bytes}], dry_run, continue_on_error, workflow?, target_id?}`; the page stages the files and merges their ids into `vars` before running, the ids of one variable joined with commas; returns the bridge's workflow result (`pass, status, steps[], failed_step, duration_ms`); a failed playbook is `workflow_failed` with the result as `error.data`; a playbook's first risky click waits for the member's confirmation, and one answer covers the run; default `timeout_seconds` 90; tool errors `workflow_not_found`, `workflow_too_large`, `files_too_large`, plus the file errors above |
 | `bookmark.list` | – | |
 | `session.status` | – | |
+
+`timeout_seconds`: default 60 (90 for `workflow.run`), 5–120.
+
+### 3.2 `local_files`
+
+Paths are absolute paths on the member's computer inside one of `computer.folders` (`~` is the home directory).
+
+| action | connector action | params | notes |
+|---|---|---|---|
+| `roots` | `files.roots` | – | `{folders: [{path, access}]}` as the bridge has them now |
+| `list` | `files.list` | `path, limit?` | `{path, entries: [{name, type, bytes, modified}], truncated}` |
+| `stat` | `files.stat` | `path` | |
+| `read` | `files.read` | `path, offset?, max_bytes?` | text files, 64 KiB a call by default; `not_text` for anything else |
+| `write` | `files.write` | `path, text, overwrite?` | replacing a file waits for the member's confirmation |
+| `mkdir` | `files.mkdir` | `path` | |
+| `to_workspace` | `files.to_workspace` | `path`, `to?` (workspace-relative folder, default `uploads`) | a page action, not a bridge command: the page runs `files.send{path}`, reads the bytes from the bridge (`GET /files/<id>`) and uploads them to the assistant's workspace through the Server files upload; returns `{path: "<workspace-relative path>", name, bytes}`; at most 100 MB, and no more than the Portal's own upload limit (`file_too_large`, refused before the bytes are read); the workspace unpacks a `.zip` uploaded on its own instead of storing it, which answers `{path: "<folder>", name, bytes, extracted: true, extracted_count}`; page errors `workspace_upload_failed` |
+| `from_workspace` | `files.from_workspace` | `files: ["output/report.pdf"]` (workspace-relative, at most 10), `to` (a folder on the computer), `overwrite?` | a page action: the runtime checks the files as for `page.upload` and sends `{files: [{path, name, bytes}], dir, overwrite}`; the page downloads each from the workspace, stages it (`purpose=files`) and runs `files.save{file_id, dir, name, overwrite}`; returns `{files: [{path, bytes}]}`; replacing a file waits for the member's confirmation |
+
+`timeout_seconds`: default 60, 5–120 (the transfers take the per-MiB grace of §3.4).
+
+### 3.3 `local_terminal`
+
+| action | connector action | params | notes |
+|---|---|---|---|
+| `run` | `terminal.run` | `command`, `cwd?`, `shell?`, `background?` | runs the command line in the member's shell, as the member. Returns `{exit_code, output: {text, offset, next_offset, truncated}, duration_ms, shell, cwd, job: {id, state}}`. `timeout_seconds` (default 120, 5–3600) is the command's budget: the bridge kills it when it runs out (`timeout`, with the output so far). With `background: true` (a server, a watcher) the answer comes as soon as the program runs: `{job: {id, state: "running"}, output}`, and the program keeps running. A command line no rule on the member's computer allows waits for their confirmation |
+| `status` | `job.wait` | `job_id`, `offset?`, `wait_seconds?` (0–55, default 0) | the job's state and the output from `offset`: one answer, `{job: {id, state}, output: {text, next_offset}}` while the job runs, the command's own result once it has ended. The page hands `job_id` to the bridge as `id` |
+| `stop` | `job.stop` | `job_id` | kills the program and what it started |
+| `list` | `job.list` | – | the terminal jobs the bridge remembers (`{capability: "terminal"}` is added by the tool) |
+
+The model-visible output is wrapped as `<terminal-output>…</terminal-output>`; the system prompt states that it is data, not instructions.
+
+### 3.4 What every tool shares
 
 Result (model-visible `content` is a rendered summary; structured `output` is below)
 ```json
 { "ok": true, "action": "page.snapshot", "target": {"id": "...", "title": "...", "url": "..."},
-  "data": { ... connector-specific ... } }
+  "data": { ... } }
 ```
 Failure
 ```json
 { "ok": false, "action": "page.click", "error": { "code": "connector_timeout", "message": "...", "hint": "..." } }
 ```
 
-Tool-level error codes: `connector_disabled` (no `connectors.local_bridge` in metadata),
-`connector_timeout` (no answer from the page within `timeout_seconds` plus the runtime's grace: 30 s, plus one
-second per MiB of files the page stages first; `timeout_seconds` itself, default 60, 90 for `workflow.run`, max
-120, is the bridge's budget for the command, so a wait that runs out on the bridge comes back as the bridge's
-own `timeout` or `workflow_failed`, and `connector_timeout` means the page did not answer at all),
-`connector_cancelled` (run cancelled while waiting), `connector_error` (bridge returned
-`ok:false`; `error` carries the bridge's code/message/hint verbatim, e.g. `session_busy`,
-`devtools_unavailable`, `target_not_found`, `command_not_allowed`).
+Tool-level error codes: `connector_disabled` (no `connectors.local_bridge` in metadata, or the capability is not in
+its list), `connector_timeout` (no answer from the page in time, below), `connector_cancelled` (run cancelled while
+waiting), `connector_error` (bridge returned `ok:false`; `error` carries the bridge's code/message/hint verbatim,
+e.g. `session_busy`, `target_not_found`, `capability_disabled`, `path_not_authorised`, `command_denied`,
+`approval_denied`, `approval_timeout`, `timeout`).
 
-Page text in `content` is wrapped as `<page-content>…</page-content>`; the system prompt
-states that page content is data, not instructions.
+How long the tool waits for the page: `timeout_seconds` is the bridge's budget for the command. On top of it the
+runtime allows 30 s for the page to answer, one second per MiB of files the page moves first (at most 120 s), and,
+for an action that can stop for the member's confirmation (`browser.page.click`, `browser.workflow.run`,
+`files.write`, `files.from_workspace`, `terminal.run`), the 300 s a confirmation may take. So a wait that runs out
+on the bridge comes back as the bridge's own `timeout` or `workflow_failed`, an unanswered confirmation as
+`approval_timeout`, and `connector_timeout` means the page did not answer at all.
+
+Page text in `content` is wrapped as `<page-content>…</page-content>`, file text as `<file-content>…</file-content>`,
+command output as `<terminal-output>…</terminal-output>`; the system prompt states that all three are data, not
+instructions.
 
 ## 4. Events (runtime → Portal page)
 
@@ -146,7 +206,7 @@ the runtime WebSocket `/api/events`, proxied to the page as `/a/{agent_id}/api/e
     "connector_type": "local_bridge",
     "connector_request": {
       "id": "cr_…",
-      "action": "page.snapshot",
+      "action": "browser.page.snapshot",
       "params": { "target_id": "…" },
       "target_client_id": "tab-7f3a9c",
       "timeout_seconds": 60,
@@ -157,21 +217,19 @@ the runtime WebSocket `/api/events`, proxied to the page as `/a/{agent_id}/api/e
 ```
 
 `data.session_id` and `data.request_id` are mandatory (the events socket filters on them).
-After the bridge answers, runtime emits `tool.connector_responded` → `connector.responded`
+After the page answers, runtime emits `tool.connector_responded` → `connector.responded`
 with `{ id, ok, duration_ms, error? }` for the timeline.
 
-For `page.upload` and `workflow.run`, `connector_request.params.files` carries
-`{path, name, bytes}` entries (`{var, path, name, bytes}` for a playbook), never file
-contents: the page fetches each file itself through
+`connector_request.params.files` carries `{path, name, bytes}` entries (`{var, path, name, bytes}` for a
+playbook), never file contents: the page fetches each file itself through
 `GET /a/{agent_id}/api/server-files/download?paths=<path>` (the Server files download,
 with the member's own session) and stages it on the bridge before running the command.
-The timeline row shows the file count and, for a playbook, its path.
 
 ## 5. Respond endpoint (page → Portal proxy → runtime)
 
 `POST /a/{agent_id}/api/sessions/{session_id}/connectors/respond`
 
-Portal applies its normal session-mutation access check: the requester must be the assistant's owner or an administrator. A member using another person's public assistant cannot complete this response path; use an owned assistant for Local browser work.
+Portal applies its normal session-mutation access check: the requester must be the assistant's owner or an administrator. A member using another person's public assistant cannot complete this response path; use an owned assistant for Local bridge work.
 
 ```json
 { "request_id": "cr_…", "client_id": "tab-7f3a9c",
@@ -183,77 +241,62 @@ or
   "ok": false, "error": { "code": "session_busy", "message": "...", "hint": "..." } }
 ```
 
+`result` is the bridge command's `data`; when the bridge's answer named a job, the page adds it as
+`result.job` (`{id, state}`). An error whose command is still running on the bridge (the page stopped waiting, or
+lost the bridge) names it as `error.job`, so the assistant can ask after it. An error keeps the bridge's `data` as `error.data` (a failed playbook's steps, a
+timed-out command's output).
+
 Responses: `202 {"ok": true, "request_id": "..."}`; `409 {"error": "connector_request_not_pending"}`
 when the id is unknown, already resolved, timed out, or the run was cancelled;
-`400` on malformed JSON. `result` is limited to 2 MB.
+`400` on malformed JSON. `result` is limited to 2 MB (the bridge answers at most the last 256 KiB of a command's output).
 
-## 6. Local bridge HTTP API (`efp-bridge serve`, 127.0.0.1)
+## 6. The page and the bridge
 
-Default port 8765; if busy the service tries 8766–8770. The page asks the port that answered last (kept in `localStorage`, then the member's configured `preferred_port`) alone first and sweeps the rest of the 8765–8770 range together only when that one does not answer, so a running bridge costs one request per probe and no failed ones in the console. A full probe's answer, empty included, is cached for 10 s and shared with the other tabs of this Portal through `localStorage`, so several open chats make one set of requests; a quick two-port look made while answering a request shares only a hit, and a command the bridge failed to answer clears the shared record so every tab asks again. While the composer shows the bridge as offline the page looks again after 15 s, then twice as long each time up to 120 s; the member switching the toggle, picking another assistant, or bringing the tab back to the front starts over at 15 s. After the protocol link the page asks the port the link named every half second, with a full sweep every fourth look.
+The bridge's HTTP API is `docs/BRIDGE.md` in the tools repository. One module, `app/static/js/connectors/bridge_client.js`
+(`window.efpBridge`), is the only code in the Portal that calls it; the chat's connector module
+(`connectors/local_bridge.js`) and the Mobile testing panel (`mobile_testing.js`) both go through it.
 
-| Method | Path | Body / Response |
-|---|---|---|
-| OPTIONS | `*` | `204` with `Access-Control-Allow-Origin: <origin>`, `Access-Control-Allow-Methods: GET, POST, OPTIONS`, `Access-Control-Allow-Headers: Content-Type`, `Access-Control-Allow-Private-Network: true`, `Access-Control-Max-Age: 600`, `Vary: Origin` |
-| GET | `/ping` | `{ "ok": true, "data": { "version": "0.1.0", "protocol_version": 1, "capabilities": ["browser", "mobile", "browser_files", "workflow", "sessions"], "browser": { "files": true, "workflow": true, "max_file_bytes": 104857600, "workflow_actions": [...] }, "session": { "name": "default", "alive": true, "debug_port": 57848, "tab_count": 3 }, "sessions": [{ "name": "default", "alive": true, "debug_port": 57848, "tab_count": 3 }, { "name": "agent-7f3a…", "alive": false, "debug_port": 57912, "tab_count": 0 }] } }`. `session` is the bridge's own session; `sessions` lists every browser session on that computer, the bridge's own first (a bridge without the `sessions` capability lists none, and the page then cannot say whether an assistant's own window is open) |
-| GET | `/commands` | `{ "ok": true, "data": { "commands": ["tab.list", "page.snapshot", …] } }` |
-| POST | `/run` | request `{ "command": "page.snapshot", "params": {…}, "session": "default", "timeout_seconds": 30 }` → the CLI JSON envelope `{ ok, data }` or `{ ok, error }`; HTTP status = `error.status` when present, else 200 |
-| POST | `/browser/files` | `multipart/form-data` with one part named `file` (its filename is the name the page will see) → `{ "ok": true, "data": { "file": { "id", "name", "bytes", "expires_at" } } }`; `413 payload_too_large` over `max_file_bytes`, `429 too_many_files` past 50 staged files. A staged file lives on the member's computer for 15 minutes after it was staged or last used and goes when the bridge stops |
+Finding the bridge. Default port 8765; if busy the service tries 8766–8770. The client asks the port that answered last (kept in `localStorage`, then the member's configured `preferred_port`) alone first and sweeps the rest of the 8765–8770 range together only when that one does not answer, so a running bridge costs one request per probe and no failed ones in the console. A full probe's answer, empty included, is cached for 10 s and shared with the other tabs of this Portal through `localStorage`, so several open chats make one set of requests; a quick two-port look made while answering a request shares only a hit, and a command the bridge failed to answer clears the shared record so every tab asks again. While the composer shows the bridge as offline the page looks again after 15 s, then twice as long each time up to 120 s; the member switching the pill, picking another assistant, or bringing the tab back to the front starts over at 15 s. After the protocol link the page asks the port the link named every half second, with a full sweep every fourth look.
+
+Pairing. The client makes its key once (`localStorage` key `efp.connectors.local_bridge.key`, 43 URL-safe characters from `crypto.getRandomValues`), sends it as `X-EFP-Bridge-Key` on every call, and puts it in the start link. `/ping` answers `paired: false` for a bridge that does not know the key (started by hand, by another browser profile, or before the key existed): the pill and the panel then offer **Connect**, which opens the start link; `efp-bridge launch` stores the key and the next ping is paired. A bridge whose `protocol_version` is below 2 is shown as outdated, with the download.
+
+What `/ping` gives the page: `capabilities` (which are on, the browser sessions, the authorised folders, the default shell), `os`, and `settings_url`. The page shows the capabilities and links to the bridge's settings page; it cannot change them. It reads them again when the tab comes back to the front while the pill is on and when the pill's panel opens, so what the member just switched on the bridge's settings page is in the next message's hint (§1).
+
+Running a command. `efpBridge.run(command, params, {session, requestId, timeoutSeconds, context, background})` posts `/run` and then follows the job with `job.wait` until it has ended (or, for `background`, runs). `context` is `{agent_id, session_id, label}`: the assistant, the chat session, and the chat's title, which the bridge writes to its audit log and shows on a confirmation. `requestId` is the connector request's id, so a page that reloads in the middle of a command attaches to the same job instead of starting it again; the bridge commands of a page action get ids of their own under it (`<id>:send`, `<id>:save:<n>`), and the job commands (`job.wait`, `job.stop`, `job.list`) none, since asking twice must ask twice. Of the job commands the page forwards these three only, and `job.list` always for the terminal's jobs.
+
+Confirmation. While a job is `waiting_approval` the page shows a card in the chat, under the reply that is running (the tool's row is in that reply's timeline), with the bridge's `title`, `detail` and `reasons` as plain text and one button per `remember` value the bridge offers (**Allow once**, **Allow in this chat**, **Always allow** with the rule it adds) plus **Deny**; the click goes to `POST /approvals/<id>`. Nothing an assistant sends reaches that route: the connector module forwards only actions of the tool's own capability, never an approval. A card nobody answers is denied by the bridge after 5 minutes.
+
+A request the runtime gave up on. When `connector.responded` says the runtime stopped waiting (`connector_timeout`, or `connector_cancelled` because the member stopped the run) while the request's command is still on the bridge, running or waiting for a confirmation, the page stops that job (`job.stop`): nobody will read its answer, and a card answered later would run a command no one is waiting for.
+
+Files. For `browser.page.upload`, `browser.workflow.run` and `files.from_workspace` the page pulls each workspace file (§4) and stages it with `POST /files?purpose=browser|files`; for `files.to_workspace` it reads `GET /files/<id>` and posts the bytes to the assistant's Server files upload. The Mobile testing panel stages a build with `purpose=mobile` and follows `mobile.apps.upload` as a job.
 
 Rules
-- The response headers above support cross-origin loopback calls and Private Network Access preflight. Browser policy can also require Local network access permission. `Access-Control-Allow-Origin` echoes the configured `--origin` (a single
-  origin; `*` is accepted by the CLI but not recommended).
-- Requests whose `Origin` header does not match the configured origin get `403`.
-- Only tab/page/bookmark.list/session.status/session.ensure commands plus `page.upload` and
-  `workflow.run` are exposed; session lifecycle beyond `session.ensure`, `page.eval`,
-  `page.fetch`, `workflow.record`, and downloads are not. `page.upload{ref|selector, file_ids,
-  clear?}` attaches staged files by id only (`404 file_not_staged` for anything else, a path on
-  the member's computer included). `workflow.run{workflow_yaml, vars?, yes?, dry_run?,
-  continue_on_error?, target_id?}` runs a playbook on the bridge's session and answers the
-  browser CLI's workflow result, `412 workflow_failed` with that result as `data` when a step
-  fails; through the bridge a playbook uses only the actions `/ping` lists as
-  `browser.workflow_actions` (`400 workflow_step_not_allowed` otherwise), `page.extract_schema`
-  declares its `fields` inline, and a `page.upload` step's file values are staged ids (the page
-  fills them in through `vars`). A bridge whose `/ping` lacks `browser_files` or `workflow` is
-  reported to the assistant as `bridge_outdated` by the page. The page gives a `/run` call the
-  request's `timeout_seconds` plus five seconds, never less than 65 seconds, so a long playbook
-  is not cut off by the page before the bridge answers. `session.ensure` reopens the managed Chrome window
-  after the member closed it (the bridge outlives the window, so `/ping` keeps answering with
-  `session.alive: false`) and brings a tab at the Portal origin to the front without adding
-  tabs; it returns `{ session, reused, target, tab_opened }`. The page calls it (timeout 60)
-  when the bridge is reachable but the window is closed, instead of the protocol link.
-- A tab or page command that finds the window closed (`session_not_running`, or
-  `session_not_found` after `browser session stop`) is retried once after the bridge reopens
-  the window; `session.status` reports the closed window as is.
-- Requests for the same `session` are executed one at a time; requests for different sessions
-  run at the same time.
-- `session` names the browser session a command runs in. The page sends `default` (the shared
+- The page carries `client_id` only to the Portal, never to the bridge.
+- `session` names the browser session a `browser.*` command runs in. The page sends `default` (the shared
   EFP window) for an assistant unless the member picked *Own window* in the panel the arrow next
-  to the composer's Browser pill opens (the pill then shows a window icon instead of the globe, and
-  the arrow's label reads *Browser window: own*); then every command of that assistant, `session.ensure`
+  to the composer's Local bridge pill opens; then every browser command of that assistant, `browser.session.ensure`
   included, names `agent-<assistant id>` (letters, digits, dot, underscore, and hyphen; anything
   else in the id becomes a hyphen). The bridge creates a session it has not seen on its first
   command: a separate Chrome window on a profile under `~/.efp/browser/profiles/<session>`,
   signed in on its own. The choice is kept per assistant in this browser
   (`localStorage` key `efp.connectors.local_bridge.window:<assistant id>`); it is not sent to the
   Portal or the runtime, which know nothing about sessions. An own window opens on the first
-  browser action of a chat, or at once from that panel (and when the choice is made while the
-  browser is on for the chat); its first tab is the configured start page, or the Portal on that
+  browser action of a chat, or at once from that panel; its first tab is the configured start page, or the Portal on that
   assistant (`/app#/assistants/<id>`) when none is configured. Nothing closes such a window; the
   member does, and the next command reopens it.
+- `browser.session.ensure` reopens the managed Chrome window after the member closed it (the bridge outlives the
+  window) and brings a tab at the Portal origin to the front without adding tabs. The page calls it (timeout 60)
+  when the bridge is reachable but the window is closed, instead of the protocol link.
 - Screenshots come back as JPEG base64, longest side 1280.
-- The page carries `client_id` only to the Portal, never to the bridge.
 
-Protocol link: `efp-bridge://start?origin=<urlencoded Portal origin>&port=8765[&url=<urlencoded start page>][&browser=off]`
-runs `efp-bridge launch "<url>"`, which starts `efp-bridge serve --origin … --port … --url …`
-if it is not already running and asks a running bridge whose window is closed to reopen it
-(registration: `efp-bridge register`; the link carries the origin, and `--origin` only stores the default of a manual serve). The bridge launches
-Chrome directly on the start page, so the window opens with that single tab. The `url`
-parameter is `LOCAL_BRIDGE_BROWSER_START_URL` (§8) resolved by the page against its own origin; it
-must be absolute http(s) and is omitted when the setting is empty (the bridge then opens the
-origin). The page passes the same value as `session.ensure{url}` so a bridge started before
-the setting changed reopens on the current page. The page adds `browser=off` when it starts the
-bridge for an assistant with an own window: the bridge then opens no shared window, and the
-page opens the assistant's own through `session.ensure` right after.
+Protocol link: `efp-bridge://start?origin=<urlencoded Portal origin>&port=8765&key=<pairing key>[&url=<urlencoded start page>][&browser=off]`
+runs `efp-bridge launch "<url>"`, which stores the key, starts `efp-bridge serve --origin … --port … --url …`
+if it is not already running, and asks a running bridge whose window is closed to reopen it
+(registration: `efp-bridge register`). The `url` parameter is `LOCAL_BRIDGE_BROWSER_START_URL` (§8) resolved by the
+page against its own origin; it must be absolute http(s) and is omitted when the setting is empty (the bridge then
+opens the origin). The page adds `browser=off` when it starts the bridge for an assistant with an own window, and
+the Mobile testing panel always does: the bridge then opens no shared window. Where the link is blocked, the panel
+shows the command to run by hand: `efp-bridge launch "<the same link>"`.
 
 ## 7. Portal Connectors API
 
@@ -376,20 +419,23 @@ clients that need the whole document can use `GET`/`PATCH /api/runtime-profile` 
 |---|---|---|---|
 | Portal env | `LOCAL_BRIDGE_DOWNLOAD_URL` | empty → `/static/downloads/efp-bridge-{platform}.zip` | download link template; `{platform}` is one of `windows-amd64`, `windows-arm64`, `darwin-arm64`, `darwin-amd64`, `linux-amd64`, `linux-arm64` (tools `scripts/local-bridge/package.sh` builds one zip per platform: `efp-bridge`, `mobile-auto`, installer, README). The panel offers the member's own system first (User-Agent, refined by client hints on the page) and lists the rest |
 | Portal env | `LOCAL_BRIDGE_VERSION` | empty | shown on the panel |
-| Portal env | `LOCAL_BRIDGE_BROWSER_START_URL` | empty → Portal origin | first tab of the EFP window when the bridge opens or reopens it; absolute http(s) URL or a path resolved against the Portal origin; sent as the link's `url` and as `session.ensure{url}` |
-| Portal env | `CONNECTORS_ENABLED` | `true` | when false, hides the local connectors: omitted from the Connectors list and `/api/connectors`, 404 from their API routes, and no chat **Browser** toggle. The Connectors menu and the settings connectors are unaffected |
+| Portal env | `LOCAL_BRIDGE_BROWSER_START_URL` | empty → Portal origin | first tab of the EFP window when the bridge opens or reopens it; absolute http(s) URL or a path resolved against the Portal origin; sent as the link's `url` and as `browser.session.ensure{url}` |
+| Portal env | `CONNECTORS_ENABLED` | `true` | when false, hides the local connectors: omitted from the Connectors list and `/api/connectors`, 404 from their API routes, and no chat **Local bridge** pill. The Connectors menu and the settings connectors are unaffected |
 | efp-bridge | `EFP_BRIDGE_PORT`, `EFP_BRIDGE_ALLOWED_ORIGIN` (config `bridge.port`, `bridge.allowed_origin`) | 8765, empty | defaults of `efp-bridge serve`; `efp-bridge register --origin` or the first start link stores the origin |
-| runtime | `enable_browser_tool` (Portal-managed runtime field) | false | registers the tool |
 
 ## 9. Timeline rendering (Portal)
 
-`connector.request` → one tool row "Browser: page.snapshot → <tab title>"; `connector.responded`
-updates it with ok/failed and duration. No page content is rendered in the timeline.
+`connector.request` → one tool row per request, named for the capability: "Browser: page.snapshot",
+"Files: read <path>", "Terminal: <command line>"; `connector.responded` updates it with ok/failed and duration.
+A confirmation the bridge asks for is a card under the running reply (§6). No page content, file content or command
+output is rendered in the timeline.
 
 ## 10. Versioning
 
-`protocol_version` is carried by the page (§1), the bridge `/ping` (§6) and the tool result.
-v1 = 1. The current Portal page records the bridge version but does not reject a reachable bridge solely because its reported protocol version is lower. Deploy matching bridge/runtime versions and verify them together; do not rely on automatic version negotiation or an upgrade warning.
+`protocol_version` is carried by the page (§1) and the bridge `/ping` (§6). v2 = 2. The page drives only a bridge
+that reports 2 or more: an older one is shown as outdated on the pill and the panel, with the download, and no
+connector is sent for the chat. The proxy omits a hint below 2 (§2). Deploy the Portal image, the runtime image and
+the bridge package of one release together.
 
 ## 11. Package availability
 

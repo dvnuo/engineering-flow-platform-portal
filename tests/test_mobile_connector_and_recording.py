@@ -294,8 +294,13 @@ def test_the_page_drives_the_local_bridge_not_portal():
     js = MOBILE_JS.read_text(encoding="utf-8")
     for gone in ("/api/app-packages", "/api/mobile-recordings", "/app/mobile/wd/"):
         assert gone not in js, gone
-    assert "http://127.0.0.1:${state.port}/mobile/run" in js
-    assert "http://127.0.0.1:${state.port}/mobile/apps/upload" in js
+    # Every call to the bridge goes through the page's one client
+    # (connectors/bridge_client.js): the panel holds no address of its own,
+    # no probe, no start link, and no route of the bridge but the Inspector's.
+    assert "window.efpBridge" in js and "client.run(`mobile.${command}`" in js
+    for gone in ("/mobile/run", "/mobile/apps/upload", "http://127.0.0.1:${", "efp-bridge://", "/ping", "X-EFP-BS-Key", "fetchWithTimeout"):
+        assert gone not in js, gone
+    assert "path: `/mobile/wd/${rec.id}`" in js
     assert "/api/mobile/recording-config" in js
     # The hosted Inspector attaches to the bridge on this computer.
     assert 'hostname: "127.0.0.1"' in js and "path: `/mobile/wd/${rec.id}`" in js and "ssl: false" in js
@@ -381,35 +386,41 @@ def test_the_page_drives_the_local_bridge_not_portal():
     assert "params.appium_version = String(defaults.appium_version)" in js
     # The panel starts the bridge for its /mobile routes without the EFP
     # browser window; the pre-opened tab animates and follows the start.
-    assert "&browser=off" in js and "window.portalConnectors.launchBridge" not in js
+    assert "client.launch({ noBrowser: true })" in js and "window.portalConnectors" not in js
     for marker in ("INSPECTOR_TAB_HTML", 'id="efp-status"', "@keyframes efp-fill", "updateInspectorTab(rec.progress"):
         assert marker in js, marker
     assert "Everything you do through the Inspector is recorded; there is nothing to start there." in js
-    # A build upload: the copy to the bridge first, then, with a bridge that
-    # answers at once (upload_status on /ping), the send to BrowserStack
-    # followed with apps.upload.status and a Cancel upload button that asks
-    # apps.upload.cancel; an older bridge holds the request, and the wait says
-    # how long it has been. The upload sits in the view, so a re-render draws
-    # the area as it is.
-    for marker in ('"apps.upload.status"', '"apps.upload.cancel"', "info.mobile.upload_status", 'data-recording-action="upload-cancel"', 't("Copying {name} to the local bridge\u2026", { name: file.name })', 't("Sending {name} on to BrowserStack\u2026 ({elapsed})", { name: file.name, elapsed: elapsedLabel(since) })', 't("BrowserStack is checking the build\u2026")', "upload: null,", "view.upload.fraction", "const UPLOAD_POLL_MS = 1500;"):
+    # A build upload: the copy to the bridge first (staged there like any
+    # other file), then the send to BrowserStack, a job of the bridge that is
+    # followed to its end and that the Cancel upload button stops. The upload
+    # sits in the view, so a re-render draws the area as it is.
+    for marker in ('client.stage(file, "mobile"', 'client.run("mobile.apps.upload"', "client.stopJob(jobId)", 'data-recording-action="upload-cancel"', 't("Copying {name} to the local bridge\u2026", { name: file.name })', 't("BrowserStack is checking the build\u2026")', "upload: null,", "view.upload.fraction", "const UPLOAD_POLL_MS = 1500;"):
         assert marker in js, marker
+    for gone in ('"apps.upload.status"', '"apps.upload.cancel"', "upload_status", "legacy"):
+        assert gone not in js, gone
     # A lost status ask (a slow answer, a moment's "Failed to fetch") keeps
     # the last progress on the line; only several in a row end the follow.
     assert "const UPLOAD_STATUS_RETRIES = 3;" in js and "(waiting for the local bridge\u2026)" in js
     # The device is chosen from the list the bridge gives (devices.list,
     # phones first), the newest phone being the default, and the last choice
-    # is kept per platform; an older bridge leaves the free-text field. The
-    # start sends the device, or nothing, as before.
-    for marker in ('"devices.list"', "info.mobile.device_list", "data-recording-device-field", 'group(t("Phones"), phones)', 'group(t("Tablets"), tablets)', "Newest phone (default)", 'const DEVICE_KEY_PREFIX = "efp.mobile.device:";', 'target.matches("[data-recording-device-name]")', "rememberDevice(platform, device);", "if (device) params.device = device;"):
+    # is kept per platform; a list that cannot be had leaves the free-text
+    # field. The start sends the device, or nothing, as before.
+    assert "device_list" not in js and "deviceListAvailable" not in js
+    for marker in ('"devices.list"', "data-recording-device-field", 'group(t("Phones"), phones)', 'group(t("Tablets"), tablets)', "Newest phone (default)", 'const DEVICE_KEY_PREFIX = "efp.mobile.device:";', 'target.matches("[data-recording-device-name]")', "rememberDevice(platform, device);", "if (device) params.device = device;"):
         assert marker in js, marker
     assert "Device (optional)" not in js and "params.form_factor" not in js
     assert 't("Sending {name} on to BrowserStack\u2026")' not in js, "the wait names its length"
-    # The chat composer's "Start browser" pill keeps up: the panel tells it
-    # when the bridge appears, and the composer looks again while offline.
-    assert "window.portalConnectors.refreshToggle()" in js
+    # The chat composer's pill keeps up without being told: the panel's
+    # probe is the client's, the pill follows whichever probe sees a change,
+    # and the composer looks again by itself while offline. What stops mobile
+    # recording has its own words: a bridge that is not running or not
+    # connected to this browser (the same link mends both), one too old for
+    # this Portal, recording switched off on the member's computer.
     bridge_js = Path("app/static/js/connectors/local_bridge.js").read_text(encoding="utf-8")
-    for marker in ("const OFFLINE_RECHECK_MS = 15000", "scheduleOfflineRecheck();", "async function refreshToggle()", "refreshToggle,"):
+    for marker in ("const OFFLINE_RECHECK_MS = 15000", "scheduleOfflineRecheck();", "client().onChange(() => {"):
         assert marker in bridge_js, marker
+    for marker in ('if (state.state === "outdated") return "outdated";', 'if (state.state === "not_paired") return "not_paired";', 'if (!state.mobile) return "mobile_off";', 'return problem === "not_running" || problem === "not_paired";'):
+        assert marker in js, marker
     addon = Path("app/static/js/inspector_addon.js").read_text(encoding="utf-8")
     for marker in ("tabler-icon-object-scan", "tabler-icon-crosshair", "ant-btn-primary", "efp.inspector.hint.dismissed", "own recorder is hidden"):
         assert marker in addon, marker
@@ -473,30 +484,59 @@ def test_recording_panel_helpers_and_bridge_calls_in_node(tmp_path):
         };
         globalThis.document = { readyState: "complete", addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; } };
         const calls = [];
-        // What apps.upload.status answers per upload id, in order; the last
-        // answer repeats. apps.upload.cancel turns an upload cancelled.
+        if (!globalThis.crypto || !globalThis.crypto.getRandomValues) globalThis.crypto = require("node:crypto").webcrypto;
+        globalThis.location = { origin: "https://portal.example.test" };
+        // What the bridge's job for a build answers per job id, in order; the
+        // last answer repeats. job.stop turns a job stopped. The first entry
+        // is what mobile.apps.upload itself answers.
         const uploadScripts = {
           "u-ok": [
-            { id: "u-ok", status: "sending", sent: 0, total: 300, file_name: "fx.ipa" },
-            { id: "u-ok", status: "sending", sent: 150, total: 300, file_name: "fx.ipa" },
-            { id: "u-ok", status: "processing", sent: 300, total: 300, file_name: "fx.ipa" },
-            { id: "u-ok", status: "done", sent: 300, total: 300, file_name: "fx.ipa", app: { app_url: "bs://new1", custom_id: "fx-ios", platform: "ios" } },
+            { status: "sending", sent: 0, total: 300, file_name: "fx.ipa" },
+            { status: "sending", sent: 150, total: 300, file_name: "fx.ipa" },
+            { status: "processing", sent: 300, total: 300, file_name: "fx.ipa" },
+            { done: { app_url: "bs://new1", custom_id: "fx-ios", platform: "ios" } },
           ],
           "u-bad": [
-            { id: "u-bad", status: "sending", sent: 10, total: 300 },
-            { id: "u-bad", status: "failed", sent: 10, total: 300, error: { code: "network_error", message: "The upload stalled: no data reached BrowserStack for 2 minutes.", hint: "Check this computer's network and its proxy to BrowserStack, then upload the build again." } },
+            { status: "sending", sent: 10, total: 300 },
+            { error: { code: "network_error", message: "The upload stalled: no data reached BrowserStack for 2 minutes.", hint: "Check this computer's network and its proxy to BrowserStack, then upload the build again." } },
           ],
-          "u-slow": [{ id: "u-slow", status: "sending", sent: 50, total: 300 }],
-          // One ask lost to the network, one to the 20 s limit, between answers.
+          "u-slow": [{ status: "sending", sent: 50, total: 300 }],
+          // One ask lost to the network, one to the request's limit, between answers.
           "u-blip": [
+            { status: "sending", sent: 0, total: 300 },
             { fail: "fetch" },
-            { id: "u-blip", status: "sending", sent: 100, total: 300 },
+            { status: "sending", sent: 100, total: 300 },
             { fail: "abort" },
-            { id: "u-blip", status: "done", sent: 300, total: 300, app: { app_url: "bs://blip" } },
+            { done: { app_url: "bs://blip" } },
           ],
-          "u-gone": [{ fail: "fetch" }],
+          "u-gone": [{ status: "sending", sent: 0, total: 300 }, { fail: "fetch" }],
         };
+        const revs = {};
         const cancelled = [];
+        function reply(status, body) {
+          return { ok: status >= 200 && status < 300, status, json: async () => body };
+        }
+        function finished(command, data) {
+          return reply(200, { ok: true, data, job: { id: "j_done", command, state: "done", rev: 1 } });
+        }
+        // One answer of a build's job: the next entry of its script.
+        function uploadAnswer(id) {
+          const script = uploadScripts[id] || [];
+          const entry = script.length > 1 ? script.shift() : script[0];
+          revs[id] = (revs[id] || 0) + 1;
+          const job = { id, command: "mobile.apps.upload", rev: revs[id] };
+          if (!entry) return reply(404, { ok: false, error: { code: "not_found", message: "job not found" } });
+          if (entry.fail === "fetch") throw new TypeError("Failed to fetch");
+          if (entry.fail === "abort") {
+            const aborted = new Error("The operation was aborted.");
+            aborted.name = "AbortError";
+            throw aborted;
+          }
+          if (entry.done) return reply(200, { ok: true, data: { app: entry.done }, job: { ...job, state: "done", progress: { status: "processing", sent: 300, total: 300 } } });
+          if (entry.error) return reply(502, { ok: false, error: entry.error, job: { ...job, state: "failed" } });
+          if (entry.stopped) return reply(409, { ok: false, error: { code: "stopped", message: "The job was stopped." }, job: { ...job, state: "stopped" } });
+          return reply(202, { ok: true, job: { ...job, state: "running", progress: entry } });
+        }
         // The page copies a build to the bridge with XMLHttpRequest, for its
         // progress events: one scripted answer per request.
         const xhrs = [];
@@ -519,12 +559,13 @@ def test_recording_panel_helpers_and_bridge_calls_in_node(tmp_path):
           }
           send(body) {
             this.body = body;
+            const size = body.get("file").size;
             const answer = xhrAnswers.shift() || { status: 500, payload: { ok: false, error: { code: "bridge_error", message: "no answer scripted" } } };
             setTimeout(() => {
               if (this.aborted) return;
               if (this.upload.onprogress) {
-                this.upload.onprogress({ lengthComputable: true, loaded: body.size / 2, total: body.size });
-                this.upload.onprogress({ lengthComputable: true, loaded: body.size, total: body.size });
+                this.upload.onprogress({ lengthComputable: true, loaded: size / 2, total: size });
+                this.upload.onprogress({ lengthComputable: true, loaded: size, total: size });
               }
               if (answer.hold) return;
               this.status = answer.status;
@@ -537,22 +578,30 @@ def test_recording_panel_helpers_and_bridge_calls_in_node(tmp_path):
             if (this.onabort) this.onabort();
           }
         };
+        // A staged build, as the bridge answers the copy.
+        function stagedBuild(id) {
+          return { status: 200, payload: { ok: true, data: { file: { id, name: "fx.ipa", bytes: 300 } } } };
+        }
         globalThis.fetch = async (url, options = {}) => {
           calls.push({ url, options });
+          const key = (options.headers && options.headers["X-EFP-Bridge-Key"]) || "";
           if (url.endsWith("/ping")) {
             if (!url.startsWith("http://127.0.0.1:8766/")) throw new TypeError("Failed to fetch");
-            return { ok: true, status: 200, json: async () => ({ ok: true, data: { version: "1.2.3", capabilities: ["browser", "mobile"], mobile: { available: true, upload_status: true, device_list: globalThis.pingDeviceList !== false } } }) };
+            const base = { version: "1.2.3", protocol_version: globalThis.bridgeProtocol || 2, origin: "https://portal.example.test" };
+            if (!key || globalThis.bridgeForgot) return reply(200, { ok: true, data: { ...base, paired: false } });
+            return reply(200, { ok: true, data: { ...base, paired: true, os: "windows", capabilities: { browser: { enabled: true }, mobile: { enabled: globalThis.mobileOff !== true, available: globalThis.mobileAutoMissing !== true } } } });
           }
           if (url.startsWith("/api/mobile/recording-config")) {
             return { ok: true, status: 200, json: async () => ({ configured: true, credentials: { username: "alice", access_key: "k" }, defaults: { platform: "ios" }, bridge_proxy: { url: "http://proxy2:8080", username: "CORP\\\\alice", password: "s3cret" } }) };
           }
-          if (url === "http://127.0.0.1:8766/mobile/run") {
+          if (url === "http://127.0.0.1:8766/run") {
+            assert.ok(key, "every command carries the pairing key");
             const body = JSON.parse(options.body);
-            if (body.command === "plan") {
-              return { ok: true, status: 200, json: async () => ({ ok: true, data: { username: body.credentials.username, parallel_sessions_running: 1, parallel_sessions_max_allowed: 5 } }) };
+            if (body.command === "mobile.plan") {
+              return finished(body.command, { username: body.credentials.username, parallel_sessions_running: 1, parallel_sessions_max_allowed: 5 });
             }
-            if (body.command === "devices.list") {
-              if (globalThis.devicesListFail) return { ok: false, status: 502, json: async () => ({ ok: false, error: { code: "mobile_auto_failed", message: "mobile-auto device list failed: boom", hint: "" } }) };
+            if (body.command === "mobile.devices.list") {
+              if (globalThis.devicesListFail) return reply(502, { ok: false, error: { code: "mobile_auto_failed", message: "mobile-auto device list failed: boom", hint: "" }, job: { id: "j_x", state: "failed", rev: 1 } });
               // BrowserStack's order, a device on two OS versions among them.
               const lists = {
                 ios: [
@@ -567,43 +616,36 @@ def test_recording_panel_helpers_and_bridge_calls_in_node(tmp_path):
                   { device: "Google Pixel 10", os: "android", os_version: "16.0", form_factor: "phone" },
                 ],
               };
-              return { ok: true, status: 200, json: async () => ({ ok: true, data: { devices: lists[body.params.platform] || [] } }) };
+              return finished(body.command, { devices: lists[body.params.platform] || [] });
             }
-            if (body.command === "apps.upload.status") {
-              const script = uploadScripts[body.params.id] || [];
-              const upload = script.length > 1 ? script.shift() : script[0];
-              if (!upload) return { ok: false, status: 404, json: async () => ({ ok: false, error: { code: "not_found", message: "upload not found", hint: "Upload the build again." } }) };
-              if (upload.fail === "fetch") throw new TypeError("Failed to fetch");
-              if (upload.fail === "abort") {
-                const aborted = new Error("The operation was aborted.");
-                aborted.name = "AbortError";
-                throw aborted;
-              }
-              return { ok: true, status: 200, json: async () => ({ ok: true, data: { upload } }) };
-            }
-            if (body.command === "apps.upload.cancel") {
+            // The send to BrowserStack is a job named by the staged build.
+            if (body.command === "mobile.apps.upload") return uploadAnswer(body.params.file_id);
+            if (body.command === "job.wait") return uploadAnswer(body.params.id);
+            if (body.command === "job.stop") {
               cancelled.push(body.params.id);
-              uploadScripts[body.params.id] = [{ id: body.params.id, status: "cancelled", sent: 50, total: 300 }];
-              return { ok: true, status: 200, json: async () => ({ ok: true, data: { upload: uploadScripts[body.params.id][0] } }) };
+              uploadScripts[body.params.id] = [{ stopped: true }];
+              return reply(200, { ok: true, job: { id: body.params.id, state: "stopped", rev: 99 } });
             }
-            if (body.command === "session.status" && body.params.id === "r-up") {
+            if (body.command === "mobile.session.status" && body.params.id === "r-up") {
               // Starting on the first ask, active on the second: the bridge answers session.start at once.
               const asks = calls.filter((c) => c.options.body && c.options.body.indexOf('"r-up"') >= 0).length;
               const data = asks < 2
                 ? { id: "r-up", status: "starting", progress: "device up; holding it for the Inspector" }
                 : { id: "r-up", status: "active", session_id: "sess-1", segment: "seg-login" };
-              return { ok: true, status: 200, json: async () => ({ ok: true, data }) };
+              return finished(body.command, data);
             }
-            if (body.command === "session.status" && body.params.id === "r-down") {
-              return { ok: true, status: 200, json: async () => ({ ok: true, data: { id: "r-down", status: "failed", error: { code: "local_tunnel_connection_failed", message: "BrowserStack refused the session", hint: "Read the tunnel log." } } }) };
+            if (body.command === "mobile.session.status" && body.params.id === "r-down") {
+              return finished(body.command, { id: "r-down", status: "failed", error: { code: "local_tunnel_connection_failed", message: "BrowserStack refused the session", hint: "Read the tunnel log." } });
             }
-            return { ok: false, status: 404, json: async () => ({ ok: false, error: { code: "not_found", message: "recording not found", hint: "Start a new recording from the Mobile testing panel." } }) };
+            return reply(404, { ok: false, error: { code: "not_found", message: "recording not found", hint: "Start a new recording from the Mobile testing panel." }, job: { id: "j_x", state: "failed", rev: 1 } });
           }
           throw new Error("unexpected " + url);
         };
         """
     )
-    script = I18N_STUB + shim + source + textwrap.dedent(
+    # The panel reaches the bridge through the page's one client, loaded ahead of it.
+    client_source = Path("app/static/js/connectors/bridge_client.js").read_text(encoding="utf-8")
+    script = I18N_STUB + shim + client_source + source + textwrap.dedent(
         """
         const assert = require("node:assert/strict");
         const M = window.EfpMobileTesting;
@@ -733,25 +775,35 @@ def test_recording_panel_helpers_and_bridge_calls_in_node(tmp_path):
         assert.equal(M.elapsedLabel(Date.now() - 3 * 60 * 1000 - 5000), "3 min");
         assert.equal(M.elapsedLabel(Date.now() - 40 * 1000), "40 s");
         (async () => {
+          const ready = { alive: true, state: "ready", port: 8766, version: "1.2.3", mobile: true, mobileAuto: true };
           const state = await M.probeBridge({ force: true });
-          assert.deepEqual(state, { alive: true, port: 8766, version: "1.2.3", mobile: true, mobileAuto: true, uploadStatus: true, deviceList: true });
+          assert.deepEqual(state, ready);
+          // The bridge is found without the key and asked for the rest with
+          // it; one key per browser, kept by the page's client.
+          const key = window.efpBridge.pairingKey();
+          assert.equal(store["efp.connectors.local_bridge.key"], key);
+          assert.ok(calls.some((c) => c.url === "http://127.0.0.1:8766/ping" && c.options.headers && c.options.headers["X-EFP-Bridge-Key"] === key));
           const plan = await M.callBridge("plan", {}, { credentials: { username: "alice", access_key: "k" } });
           assert.equal(plan.username, "alice");
-          const sent = JSON.parse(calls.find((c) => c.url.endsWith("/mobile/run")).options.body);
-          // The bridge still gets one address, the login percent-encoded in it.
-          assert.deepEqual(sent, { command: "plan", params: {}, credentials: { username: "alice", access_key: "k" }, proxy: "http://CORP%5Calice:s3cret@proxy2:8080" });
+          const sent = JSON.parse(calls.find((c) => c.url.endsWith("/run")).options.body);
+          // One command of the mobile capability, with the member's account
+          // and the proxy next to its params: the bridge still gets one
+          // address, the login percent-encoded in it. The command may take
+          // what a recording device takes; the page's own wait is shorter.
+          assert.deepEqual(sent, { command: "mobile.plan", params: {}, wait_seconds: 25, timeout_seconds: 900, credentials: { username: "alice", access_key: "k" }, proxy: "http://CORP%5Calice:s3cret@proxy2:8080" });
           await assert.rejects(M.callBridge("session.status", { id: "x" }), (err) => err.code === "not_found" && /recording not found/.test(err.message));
           const up = await M.waitForDevice("r-up", { pollMs: 1 });
           assert.equal(up.status, "active");
           assert.equal(up.session_id, "sess-1");
           assert.equal(calls.filter((c) => c.options.body && c.options.body.indexOf('"r-up"') >= 0).length, 2);
           await assert.rejects(M.waitForDevice("r-down", { pollMs: 1 }), (err) => err.code === "local_tunnel_connection_failed" && /refused the session/.test(err.message) && /tunnel log/.test(err.hint));
-          // A build goes in two legs: the copy to the bridge (the request
-          // answers as soon as the bridge has the file), then the send to
-          // BrowserStack, asked after until the build is there.
-          const file = { name: "fx.ipa", size: 300 };
+          // A build goes in two legs: the copy to the bridge, where it is
+          // staged like any other file, then the send to BrowserStack, a job
+          // followed until the build is there.
+          const build = (name = "fx.ipa") => Object.assign(new Blob(["x".repeat(300)]), { name });
+          const file = build();
           const creds = { username: "alice", access_key: "k" };
-          xhrAnswers.push({ status: 200, payload: { ok: true, data: { upload: { id: "u-ok", status: "sending", sent: 0, total: 300, file_name: "fx.ipa" } } } });
+          xhrAnswers.push(stagedBuild("u-ok"));
           const copied = [];
           const seen = [];
           let started = null;
@@ -759,62 +811,67 @@ def test_recording_panel_helpers_and_bridge_calls_in_node(tmp_path):
           assert.deepEqual(app, { app_url: "bs://new1", custom_id: "fx-ios", platform: "ios" });
           assert.deepEqual(copied, [0.5, 1]);
           assert.equal(started.id, "u-ok");
+          assert.equal(started.file_name, "fx.ipa");
           assert.deepEqual(seen, ["sending:0:true", "sending:150:true", "processing:300:true", "done:300:true"]);
           const copy = xhrs[xhrs.length - 1];
-          assert.equal(copy.url, "http://127.0.0.1:8766/mobile/apps/upload");
-          assert.equal(copy.headers["X-EFP-File-Name"], "fx.ipa");
-          assert.equal(copy.headers["X-EFP-BS-User"], "alice");
-          assert.equal(copy.headers["X-EFP-BS-Key"], "k");
-          assert.equal(copy.headers["X-EFP-Custom-Id"], "fx-ios");
-          assert.equal(copy.headers["X-EFP-Proxy"], "http://CORP%5Calice:s3cret@proxy2:8080");
-          const asked = calls.filter((c) => c.options.body && c.options.body.indexOf('"apps.upload.status"') >= 0);
-          assert.equal(asked.length, 4);
-          assert.deepEqual(JSON.parse(asked[0].options.body).params, { id: "u-ok" });
+          assert.equal(copy.url, "http://127.0.0.1:8766/files?purpose=mobile");
+          assert.equal(copy.headers["X-EFP-Bridge-Key"], key);
+          assert.equal(copy.body.get("file").name, "fx.ipa");
+          // The member's account travels with the command, not with the copy.
+          assert.deepEqual(Object.keys(copy.headers), ["X-EFP-Bridge-Key"]);
+          const startSend = JSON.parse(calls.find((c) => c.options.body && c.options.body.indexOf('"mobile.apps.upload"') >= 0).options.body);
+          assert.deepEqual(startSend.params, { file_id: "u-ok", custom_id: "fx-ios" });
+          assert.deepEqual(startSend.credentials, creds);
+          assert.equal(startSend.proxy, "http://CORP%5Calice:s3cret@proxy2:8080");
+          assert.equal("timeout_seconds" in startSend, false, "a send has no budget of its own: the bridge ends one that stalls");
+          const asked = calls.filter((c) => c.options.body && c.options.body.indexOf('"job.wait"') >= 0);
+          assert.equal(asked.length, 3);
+          assert.equal(JSON.parse(asked[0].options.body).params.id, "u-ok");
           // A send that failed ends with the bridge's error, hint and all.
-          xhrAnswers.push({ status: 200, payload: { ok: true, data: { upload: { id: "u-bad", status: "sending", sent: 0, total: 300 } } } });
+          xhrAnswers.push(stagedBuild("u-bad"));
           await assert.rejects(M.transferBuild(file, { credentials: creds, pollMs: 1 }), (err) => err.code === "network_error" && /The upload stalled/.test(err.message) && /proxy/.test(err.hint));
-          // Cancel asks the bridge to give the send up; the next answer ends it.
-          xhrAnswers.push({ status: 200, payload: { ok: true, data: { upload: { id: "u-slow", status: "sending", sent: 0, total: 300 } } } });
+          // Cancel stops the bridge's job; its next answer ends the follow.
+          xhrAnswers.push(stagedBuild("u-slow"));
           const slow = {};
           await assert.rejects(M.transferBuild(file, { credentials: creds, controller: slow, pollMs: 1, onStarted: () => slow.cancel() }), (err) => err.code === "upload_cancelled");
           assert.deepEqual(cancelled, ["u-slow"]);
-          // An older bridge answers the copy request itself with the app once
-          // the build is on BrowserStack; nothing is asked after.
+          // A cancel during the copy drops the request; nothing is sent on.
           const before = calls.length;
-          xhrAnswers.push({ status: 200, payload: { ok: true, data: { app: { app_url: "bs://old", custom_id: "legacy" } } } });
-          assert.deepEqual(await M.transferBuild(file, { credentials: creds, pollMs: 1 }), { app_url: "bs://old", custom_id: "legacy" });
-          assert.equal(calls.length, before);
-          // ...and a cancel there drops the request, which stops that bridge's send.
           xhrAnswers.push({ hold: true });
           const old = {};
           await assert.rejects(M.transferBuild(file, { credentials: creds, controller: old, onCopy: (fraction) => { if (fraction >= 1) old.cancel(); } }), (err) => err.code === "upload_cancelled");
           assert.equal(xhrs[xhrs.length - 1].aborted, true);
           assert.equal(calls.length, before);
-          // A lost status ask does not end the follow: the bridge keeps
-          // sending. The line keeps the last answer, the bridge is probed
-          // again after a "Failed to fetch", and the next answer carries on.
-          xhrAnswers.push({ status: 200, payload: { ok: true, data: { upload: { id: "u-blip", status: "sending", sent: 0, total: 300 } } } });
+          // A build the bridge will not take ends with the bridge's words.
+          xhrAnswers.push({ status: 413, payload: { ok: false, error: { code: "payload_too_large", message: "The build is larger than 4 GB." } } });
+          await assert.rejects(M.transferBuild(file, { credentials: creds }), (err) => err.code === "payload_too_large" && /4 GB/.test(err.message));
+          assert.equal(calls.length, before);
+          // A lost ask does not end the follow: the bridge keeps sending.
+          // The line keeps the last answer, the bridge is looked for again
+          // after a "Failed to fetch", and the next answer carries on.
+          xhrAnswers.push(stagedBuild("u-blip"));
           const waits = [];
           const pings = calls.filter((c) => c.url.endsWith("/ping")).length;
           const blip = await M.transferBuild(file, { credentials: creds, pollMs: 1, onWaiting: (upload, lost) => waits.push(`${upload ? upload.sent : "none"}:${lost}`) });
           assert.deepEqual(blip, { app_url: "bs://blip" });
-          assert.deepEqual(waits, ["none:1", "100:1"]);
+          assert.deepEqual(waits, ["0:1", "100:1"]);
           assert.ok(calls.filter((c) => c.url.endsWith("/ping")).length > pings, "the bridge is probed again after a failed fetch");
           // A bridge gone for several asks in a row ends it as unreachable.
-          xhrAnswers.push({ status: 200, payload: { ok: true, data: { upload: { id: "u-gone", status: "sending", sent: 0, total: 300 } } } });
+          xhrAnswers.push(stagedBuild("u-gone"));
           const asksBefore = calls.filter((c) => c.options.body && c.options.body.indexOf('"u-gone"') >= 0).length;
           const lostCounts = [];
           await assert.rejects(M.transferBuild(file, { credentials: creds, pollMs: 1, onWaiting: (upload, lost) => lostCounts.push(lost) }), (err) => err.code === "bridge_unreachable" && /stopped answering while it was sending/.test(err.message) && /look for the build/.test(err.hint));
           assert.deepEqual(lostCounts, [1, 2, 3]);
-          assert.equal(calls.filter((c) => c.options.body && c.options.body.indexOf('"u-gone"') >= 0).length - asksBefore, 4);
-          assert.deepEqual(await M.probeBridge({ force: true }), { alive: true, port: 8766, version: "1.2.3", mobile: true, mobileAuto: true, uploadStatus: true, deviceList: true });
+          // The command that started the send, then four asks after it.
+          assert.equal(calls.filter((c) => c.options.body && c.options.body.indexOf('"u-gone"') >= 0).length - asksBefore, 5);
+          assert.deepEqual(await M.probeBridge({ force: true }), ready);
           // The start form's device chooser: the bridge lists the platform's
           // devices with the member's account; one row per device, phones
           // first, the newest first, so the first phone is the default.
           await M.loadConfig();
           const ios = await M.loadDevices("ios");
           assert.equal(ios.length, 5);
-          const listed = JSON.parse(calls.filter((c) => c.options.body && c.options.body.indexOf('"devices.list"') >= 0).pop().options.body);
+          const listed = JSON.parse(calls.filter((c) => c.options.body && c.options.body.indexOf('"mobile.devices.list"') >= 0).pop().options.body);
           assert.deepEqual(listed.params, { platform: "ios" });
           assert.equal(listed.credentials.username, "alice");
           assert.deepEqual(M.deviceRows(ios).map((d) => `${d.device}|${d.os_version}|${d.form_factor}`), ["iPhone 17|26|phone", "iPhone 16|18|phone", "iPad Air 11 2026|26|tablet", "iPad Pro 13 2025|26|tablet"]);
@@ -837,9 +894,9 @@ def test_recording_panel_helpers_and_bridge_calls_in_node(tmp_path):
           M.rememberDevice("ios", "");
           assert.equal("efp.mobile.device:ios" in store, false);
           // The list is asked once per platform.
-          const listAsks = calls.filter((c) => c.options.body && c.options.body.indexOf('"devices.list"') >= 0).length;
+          const listAsks = calls.filter((c) => c.options.body && c.options.body.indexOf('"mobile.devices.list"') >= 0).length;
           await M.loadDevices("ios");
-          assert.equal(calls.filter((c) => c.options.body && c.options.body.indexOf('"devices.list"') >= 0).length, listAsks);
+          assert.equal(calls.filter((c) => c.options.body && c.options.body.indexOf('"mobile.devices.list"') >= 0).length, listAsks);
           // A list that cannot be had leaves the free-text field, with the reason.
           globalThis.devicesListFail = true;
           assert.equal(await M.loadDevices("android"), null);
@@ -847,16 +904,25 @@ def test_recording_panel_helpers_and_bridge_calls_in_node(tmp_path):
           assert.ok(field.startsWith('<input class="portal-form-input" data-recording-device-name placeholder="Google Pixel 8"'), field);
           assert.ok(field.includes("Could not list the devices (mobile-auto device list failed: boom). Type a name, or leave it empty for the newest phone."), field);
           globalThis.devicesListFail = false;
-          // An older bridge, without devices.list: the free-text field, and a
-          // word that the newest-phone default needs the bridge installed again.
-          globalThis.pingDeviceList = false;
-          assert.equal((await M.probeBridge({ force: true })).deviceList, false);
-          const callsBefore = calls.length;
-          assert.equal(await M.loadDevices("android"), null);
-          assert.equal(calls.length, callsBefore);
-          field = M.deviceFieldHtml("android");
-          assert.ok(field.startsWith('<input class="portal-form-input" data-recording-device-name placeholder="Google Pixel 8"'), field);
-          assert.ok(field.includes("This local bridge is older: install it again from Connectors &gt; Local bridge") && !field.includes("<select"), field);
+          // What stops mobile recording, as the panel tells it apart: recording
+          // switched off on the member's computer, mobile-auto missing next
+          // to the bridge, a bridge that does not know this browser, and one
+          // too old for this Portal. None of them is "not running".
+          globalThis.mobileOff = true;
+          assert.deepEqual(await M.probeBridge({ force: true }), { ...ready, mobile: false });
+          globalThis.mobileOff = false;
+          globalThis.mobileAutoMissing = true;
+          assert.deepEqual(await M.probeBridge({ force: true }), { ...ready, mobileAuto: false });
+          globalThis.mobileAutoMissing = false;
+          globalThis.bridgeForgot = true;
+          assert.deepEqual(await M.probeBridge({ force: true }), { alive: true, state: "not_paired", port: 8766, version: "1.2.3", mobile: false, mobileAuto: false });
+          await assert.rejects(M.callBridge("plan", {}, { credentials: creds }), (err) => err.code === "bridge_not_paired" && /not connected to this browser/.test(err.message));
+          globalThis.bridgeForgot = false;
+          globalThis.bridgeProtocol = 1;
+          assert.equal((await M.probeBridge({ force: true })).state, "outdated");
+          await assert.rejects(M.callBridge("plan", {}, { credentials: creds }), (err) => err.code === "bridge_outdated" && /older than this Portal/.test(err.message));
+          globalThis.bridgeProtocol = 2;
+          assert.deepEqual(await M.probeBridge({ force: true }), ready);
         })().catch((error) => {
           console.error(error);
           process.exit(1);

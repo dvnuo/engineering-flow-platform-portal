@@ -10,30 +10,37 @@
  * generated it (see `chatRequestConnectors`), so two Portal tabs on the same
  * session never execute the same request twice.
  *
- * The first (and for now only) connector type is `local_bridge`, shown as
- * Local bridge: the efp-bridge process on 127.0.0.1 that drives a dedicated
- * Chrome window and serves the mobile Mobile testing panel (mobile_testing.js).
- * Contract: docs/CONNECTORS_CONTRACT.md.
+ * The one connector type is `local_bridge`, shown as Local bridge: the
+ * efp-bridge process on 127.0.0.1. What it may do on the member's computer
+ * (a Chrome window that belongs to EFP, the folders the member authorised,
+ * command lines in their shell) is switched on and off on the bridge's own
+ * settings page, on that computer; this page shows it and cannot change it.
+ * Every call to the bridge goes through `window.efpBridge`
+ * (connectors/bridge_client.js). Contract: docs/CONNECTORS_CONTRACT.md.
  */
 (function () {
   "use strict";
 
-  const PROTOCOL_VERSION = 1;
+  const PROTOCOL_VERSION = 2;
   const LOCAL_BRIDGE_TYPE = "local_bridge";
-  const PORT_RANGE = [8765, 8766, 8767, 8768, 8769, 8770];
-  const PING_TIMEOUT_MS = 1500;
-  // A /run call is given the request's own timeout plus this grace, so a
-  // playbook the runtime waits 120 s for is not cut off by the page first.
-  const RUN_TIMEOUT_GRACE_MS = 5000;
-  const RUN_TIMEOUT_MS = 65000;
+  const DEFAULT_PORT = 8765;
+  // What an assistant can be offered; mobile recording is the Mobile testing
+  // panel's and never an assistant's.
+  const ASSISTANT_CAPABILITIES = ["browser", "files", "terminal"];
+  // The only actions of a connector request the page forwards to the bridge:
+  // the commands of the three capabilities, and the three job commands the
+  // terminal tool follows a command with. Nothing else an assistant sends
+  // reaches the bridge, the route that answers a confirmation least of all.
+  const FORWARDED_PREFIXES = ["browser.", "files.", "terminal."];
+  const FORWARDED_JOB_COMMANDS = ["job.wait", "job.stop", "job.list"];
   const STAGE_TIMEOUT_MS = 120000;
-  const PROBE_CACHE_MS = 10000;
+  const WORKSPACE_UPLOAD_FOLDER = "uploads";
   // While the composer says the bridge is offline, it looks again: a bridge
   // started from the Mobile testing panel or a terminal, after the chat
   // loaded, is picked up without a reload. The first look comes after
   // OFFLINE_RECHECK_MS and each next one waits twice as long, up to the
   // maximum, so an idle tab with no bridge asks a few times an hour, not every
-  // 15 s; anything the member does (the toggle, another assistant, the tab
+  // 15 s; anything the member does (the pill, another assistant, the tab
   // coming back to the front) starts over at the short wait.
   const OFFLINE_RECHECK_MS = 15000;
   const OFFLINE_RECHECK_MAX_MS = 120000;
@@ -45,11 +52,7 @@
   const DEFAULT_SESSION = "default";
   const CLIENT_ID_KEY = "efp.connectors.client_id";
   const TOGGLE_KEY_PREFIX = "efp.connectors.local_bridge.toggle:";
-  // Per browser, not per tab: the port that answered last, the last probe's
-  // answer (one tab's sweep serves every tab of this Portal), and the window
-  // each assistant drives.
-  const PORT_KEY = "efp.connectors.local_bridge.port";
-  const PROBE_KEY = "efp.connectors.local_bridge.probe";
+  // Per browser, not per tab: the window each assistant drives.
   const WINDOW_KEY_PREFIX = "efp.connectors.local_bridge.window:";
   const WINDOW_SHARED = "shared";
   const WINDOW_OWN = "own";
@@ -59,6 +62,7 @@
   const MENU_ID = "composer-browser-menu";
   const POPOVER_ID = "composer-browser-popover";
   const PANEL_ROOT_ID = "connector-panel-root";
+  const APPROVAL_ROW_PREFIX = "portal-bridge-approval-";
 
   const modules = new Map();
   const state = {
@@ -67,21 +71,8 @@
     connectorsLoading: null,
     featureEnabled: Boolean(document.getElementById("connectors-menu-btn")),
     handled: new Set(),
-    localBridge: {
-      port: 0,
-      alive: false,
-      // The bridge's own session as /ping names it, and every session its
-      // computer knows (name -> {alive, tabCount}); sessionsKnown says the
-      // bridge is new enough to list them.
-      sessionName: DEFAULT_SESSION,
-      sessionAlive: false,
-      sessions: {},
-      sessionsKnown: false,
-      lastPing: null,
-      version: "",
-      probedAt: 0,
-      probing: null,
-    },
+    // The confirmations the bridge waits on: approval id -> entry.
+    approvals: new Map(),
   };
 
   // ---- small helpers ------------------------------------------------------
@@ -93,6 +84,10 @@
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#39;");
+  }
+
+  function asObject(value) {
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
   }
 
   function currentAgentId() {
@@ -160,6 +155,13 @@
     return { ok: response.ok, status: response.status, payload };
   }
 
+  // A button that is working: it keeps its size and cannot be pressed twice
+  // (dialogs.js). Returns the function that puts it back.
+  function busy(button, label) {
+    if (!button || typeof window.portalBusyButton !== "function") return function () {};
+    return window.portalBusyButton(button, label);
+  }
+
   // ---- connector settings (Portal side) -----------------------------------
 
   async function loadConnectors({ force = false } = {}) {
@@ -208,259 +210,52 @@
     const config = entry && entry.config && typeof entry.config === "object" ? entry.config : {};
     return {
       auto_enable_in_new_chats: config.auto_enable_in_new_chats !== false,
-      preferred_port: Number(config.preferred_port) || PORT_RANGE[0],
+      preferred_port: Number(config.preferred_port) || DEFAULT_PORT,
     };
   }
 
-  // ---- local bridge ------------------------------------------------------
+  // ---- the bridge, through its client ------------------------------------------
 
-  function storedPort() {
-    try {
-      const value = Number(localStorage.getItem(PORT_KEY));
-      return Number.isInteger(value) && value > 0 ? value : 0;
-    } catch (_error) {
-      return 0;
-    }
+  function client() {
+    return window.efpBridge;
   }
 
-  function rememberPort(port) {
-    try {
-      if (port) localStorage.setItem(PORT_KEY, String(port));
-    } catch (_error) {
-      /* storage unavailable */
-    }
+  // The bridge as the last probe saw it: {state, alive, port, version,
+  // capabilities, sessionAlive, tabCount, settingsUrl, ...}.
+  function bridgeView() {
+    return client().view();
   }
 
-  // Ports in the order they are worth asking: the one that answered last (to
-  // this page, then to any page of this Portal in this browser), the member's
-  // preferred port, then the rest of the range the bridge falls back to.
-  function candidatePorts() {
-    const known = [state.localBridge.port, storedPort(), localBridgeConfig().preferred_port];
-    return [...known, ...PORT_RANGE].filter((port, index, list) => Number.isInteger(port) && port > 0 && list.indexOf(port) === index);
+  async function probeLocalBridge(options) {
+    client().setPreferredPort(localBridgeConfig().preferred_port);
+    return client().probe(options);
   }
 
-  async function pingPort(port) {
-    try {
-      const response = await fetchWithTimeout(`http://127.0.0.1:${port}/ping`, { method: "GET", mode: "cors" }, PING_TIMEOUT_MS);
-      if (!response.ok) return null;
-      const payload = await response.json();
-      if (!payload || payload.ok !== true) return null;
-      return payload.data || {};
-    } catch (_error) {
-      return null;
-    }
+  // The capabilities an assistant can be offered that are switched on on the
+  // member's computer, as the last probe read them.
+  function assistantCapabilities() {
+    return ASSISTANT_CAPABILITIES.filter((name) => client().capabilityOn(name));
   }
 
-  // The last probe, shared with the other tabs of this Portal through
-  // localStorage: one tab's requests serve them all for PROBE_CACHE_MS, so a
-  // member with several chats open does not have each tab ask six ports.
-  function readSharedProbe() {
-    try {
-      const raw = localStorage.getItem(PROBE_KEY);
-      if (!raw) return null;
-      const record = JSON.parse(raw);
-      if (!record || typeof record !== "object" || !Number.isFinite(record.at)) return null;
-      const age = Date.now() - record.at;
-      if (age < 0 || age >= PROBE_CACHE_MS) return null;
-      return record;
-    } catch (_error) {
-      return null;
-    }
-  }
-
-  function writeSharedProbe(port, data, at) {
-    try {
-      localStorage.setItem(PROBE_KEY, JSON.stringify({ at, port: port || 0, data: data || null }));
-    } catch (_error) {
-      /* storage unavailable */
-    }
-  }
-
-  // The bridge stopped answering a command: the next probe, in every tab,
-  // asks for real instead of trusting a record from moments before.
-  function forgetSharedProbe() {
-    try {
-      localStorage.removeItem(PROBE_KEY);
-    } catch (_error) {
-      /* storage unavailable */
-    }
-  }
-
-  function probeView() {
-    const lb = state.localBridge;
-    return { alive: lb.alive, port: lb.port, sessionAlive: lb.sessionAlive, version: lb.version, tabCount: lb.tabCount, mobile: lb.mobile };
-  }
-
-  // Reads one /ping answer (or none, when nothing listened) into the bridge
-  // state. Whichever probe sees the bridge appear or go away redraws the
-  // composer toggle, so a sweep started by another panel updates it too.
-  function applyPing(port, data, at) {
-    const lb = state.localBridge;
-    const wasAlive = lb.alive;
-    const found = Boolean(data && typeof data === "object");
-    lb.probedAt = at || Date.now();
-    lb.alive = found;
-    lb.port = found ? port : 0;
-    lb.lastPing = found ? data : null;
-    const session = found && data.session && typeof data.session === "object" ? data.session : null;
-    lb.sessionName = session && session.name ? String(session.name) : DEFAULT_SESSION;
-    lb.sessionAlive = Boolean(session && session.alive);
-    lb.tabCount = session ? Number(session.tab_count || 0) : 0;
-    lb.version = found ? String(data.version || "") : "";
-    lb.protocolVersion = found ? Number(data.protocol_version || 0) : 0;
-    lb.mobile = mobileState(found ? data : null);
-    // browser_files and workflow: the bridge stages workspace files for
-    // page.upload and runs playbooks; an older bridge has neither and the
-    // assistant is told so instead of the page trying. sessions: the bridge
-    // lists every browser session its computer knows, which is how the page
-    // tells whether an assistant's own window is open; an older bridge lists
-    // none and the page says so instead of guessing.
-    lb.capabilities = found && Array.isArray(data.capabilities) ? data.capabilities.slice() : [];
-    lb.browserFiles = lb.capabilities.indexOf("browser_files") >= 0;
-    lb.workflow = lb.capabilities.indexOf("workflow") >= 0;
-    lb.sessionsKnown = lb.capabilities.indexOf("sessions") >= 0;
-    lb.sessions = {};
-    if (found && Array.isArray(data.sessions)) {
-      data.sessions.forEach((entry) => {
-        if (!entry || typeof entry !== "object" || !entry.name) return;
-        lb.sessions[String(entry.name)] = { alive: Boolean(entry.alive), tabCount: Number(entry.tab_count || 0) };
-      });
-    }
-    if (session && !lb.sessions[lb.sessionName]) lb.sessions[lb.sessionName] = { alive: lb.sessionAlive, tabCount: lb.tabCount };
-    lb.maxFileBytes = found && data.browser && typeof data.browser === "object" ? Number(data.browser.max_file_bytes || 0) : 0;
-    if (found) rememberPort(port);
-    if (wasAlive !== found && typeof document !== "undefined" && toggleElements()) renderToggle({ probe: false });
-  }
-
-  // Whether a browser session (the shared window, or an assistant's own) is
-  // open, from the last probe: true or false, or null when the bridge is too
-  // old to list its sessions and the name is not its own.
   function sessionAliveFor(name) {
-    const lb = state.localBridge;
-    if (!lb.alive) return false;
-    const wanted = String(name || "").trim() || DEFAULT_SESSION;
-    const session = lb.sessions[wanted];
-    if (session) return session.alive;
-    if (wanted === lb.sessionName) return lb.sessionAlive;
-    return lb.sessionsKnown ? false : null;
+    return client().sessionAliveFor(name);
   }
 
-  async function probeLocalBridge({ force = false, quick = false } = {}) {
-    const lb = state.localBridge;
-    if (!force && lb.probedAt && Date.now() - lb.probedAt < PROBE_CACHE_MS) return probeView();
-    if (!force) {
-      // Another tab of this Portal asked moments ago; its answer serves here.
-      const shared = readSharedProbe();
-      if (shared) {
-        applyPing(shared.port, shared.data, shared.at);
-        return probeView();
-      }
-    }
-    if (lb.probing) return lb.probing;
-    lb.probing = (async () => {
-      let found = null;
-      try {
-        // The port that answered last (or the preferred one) is asked alone
-        // first: while the bridge runs, the usual case, that is one request
-        // and no failed one in the console. Only when it does not answer are
-        // the other ports swept together (one by one would cost up to 9 s
-        // when nothing listens). A request in flight cannot afford even that
-        // sweep and asks the next candidate only.
-        const ports = candidatePorts();
-        const first = await pingPort(ports[0]);
-        if (first) {
-          found = { port: ports[0], data: first };
-        } else {
-          const rest = quick ? ports.slice(1, 2) : ports.slice(1);
-          const results = await Promise.all(rest.map(async (port) => ({ port, data: await pingPort(port) })));
-          found = results.find((entry) => entry.data) || null;
-        }
-      } finally {
-        lb.probing = null;
-      }
-      const at = Date.now();
-      applyPing(found ? found.port : 0, found ? found.data : null, at);
-      // A quick look that found nothing asked two ports only; it is not the
-      // sweep the other tabs may trust.
-      if (found || !quick) writeSharedProbe(found ? found.port : 0, found ? found.data : null, at);
-      return probeView();
-    })();
-    return lb.probing;
+  // What the bridge says about mobile recording: "ready", "off" (switched off
+  // in the bridge settings), "no_mobile_auto" (mobile-auto is not next to
+  // it), or "" when no bridge this page can drive answered.
+  function mobileState(view) {
+    if (!view || view.state !== "ready") return "";
+    const mobile = client().capability("mobile");
+    if (!mobile || mobile.enabled !== true) return "off";
+    return mobile.available ? "ready" : "no_mobile_auto";
   }
 
-  // For the Mobile testing panel: the bridge's last /ping answer, probing
-  // first when the cached one is stale, so both panels share one probe and
-  // one set of requests.
-  async function pingBridge({ force = false } = {}) {
-    await probeLocalBridge({ force });
-    const lb = state.localBridge;
-    return { port: lb.port, data: lb.alive ? lb.lastPing : null };
-  }
-
-  // What the bridge's /ping says about mobile recording: "ready", "outdated"
-  // (a bridge without the mobile routes), "no_mobile_auto" (mobile-auto is not
-  // next to it), or "" when no bridge answered.
-  function mobileState(ping) {
-    if (!ping) return "";
-    const capabilities = Array.isArray(ping.capabilities) ? ping.capabilities : [];
-    if (capabilities.indexOf("mobile") < 0) return "outdated";
-    return ping.mobile && ping.mobile.available ? "ready" : "no_mobile_auto";
-  }
-
-  // Runs one bridge command in a browser session: the shared EFP window
-  // (default) or an assistant's own window, named by bridgeSessionName.
-  async function runLocalBridge(command, params, timeoutSeconds, session) {
-    const lb = state.localBridge;
-    if (!lb.alive || !lb.port) {
-      const probe = await probeLocalBridge({ force: true, quick: true });
-      if (!probe.alive) {
-        return { ok: false, error: { code: "bridge_unreachable", message: "The local bridge is not running.", hint: "Open Connectors → Local bridge and start it." } };
-      }
-    }
-    const seconds = Math.max(5, Math.min(120, Number(timeoutSeconds) || 30));
-    const body = JSON.stringify({
-      command,
-      params: params && typeof params === "object" ? params : {},
-      session: String(session || "").trim() || "default",
-      timeout_seconds: seconds,
-    });
-    try {
-      const response = await fetchWithTimeout(`http://127.0.0.1:${lb.port}/run`, {
-        method: "POST",
-        mode: "cors",
-        headers: { "Content-Type": "application/json" },
-        body,
-      }, Math.max(RUN_TIMEOUT_MS, seconds * 1000 + RUN_TIMEOUT_GRACE_MS));
-      let payload = null;
-      try {
-        payload = await response.json();
-      } catch (_error) {
-        payload = null;
-      }
-      if (!payload || typeof payload !== "object") {
-        return { ok: false, error: { code: "bridge_bad_response", message: `Bridge returned HTTP ${response.status} without a JSON body.` } };
-      }
-      if (payload.ok === true) {
-        return { ok: true, result: payload.data !== undefined ? payload.data : payload };
-      }
-      const error = payload.error && typeof payload.error === "object" ? { ...payload.error } : { code: "bridge_error", message: `Bridge returned HTTP ${response.status}.` };
-      // A failed playbook answers workflow_failed with the steps so far as
-      // data; it travels with the error so the assistant sees which step.
-      if (payload.data && typeof payload.data === "object" && error.data === undefined) error.data = payload.data;
-      return { ok: false, error };
-    } catch (error) {
-      lb.alive = false;
-      lb.probedAt = 0;
-      forgetSharedProbe();
-      const aborted = error && error.name === "AbortError";
-      return {
-        ok: false,
-        error: {
-          code: aborted ? "bridge_timeout" : "bridge_unreachable",
-          message: aborted ? "The local bridge did not answer in time." : "Could not reach the local bridge.",
-        },
-      };
-    }
+  // Runs one bridge command; `options` are the client's (session, requestId,
+  // timeoutSeconds, context, background, follow).
+  function runLocalBridge(command, params, options) {
+    client().setPreferredPort(localBridgeConfig().preferred_port);
+    return client().run(command, params, options);
   }
 
   // First tab of the EFP window (LOCAL_BRIDGE_BROWSER_START_URL on the server): an
@@ -487,111 +282,79 @@
     return `${portalOrigin()}${window.location.pathname}#/assistants/${encodeURIComponent(agentId)}`;
   }
 
-  // noBrowser asks a bridge started by the link for no window (browser=off):
-  // the page opens the assistant's own window itself right after, and the
-  // shared one must not open as well.
-  function launchUrl(port, { noBrowser = false } = {}) {
-    const targetPort = port || localBridgeConfig().preferred_port || PORT_RANGE[0];
-    let link = `efp-bridge://start?origin=${encodeURIComponent(portalOrigin())}&port=${encodeURIComponent(String(targetPort))}`;
-    const startUrl = localBridgeStartUrl();
-    if (startUrl) link += `&url=${encodeURIComponent(startUrl)}`;
-    if (noBrowser) link += "&browser=off";
-    return link;
+  // The start link for this Portal: its origin, this browser's pairing key,
+  // the configured first tab. noBrowser asks a bridge started by the link for
+  // no window (browser=off): the page opens the assistant's own window itself
+  // right after, and the shared one must not open as well.
+  function launchOptions(port, { noBrowser = false } = {}) {
+    return { port: port || localBridgeConfig().preferred_port || DEFAULT_PORT, startUrl: localBridgeStartUrl(), noBrowser };
   }
 
-  function launchBridge(port, options) {
-    // A registered protocol handler opens the launcher without leaving the
-    // page; an unregistered one is simply ignored by Chrome (after an optional
-    // "no app found" dialog). Either way the caller polls /ping afterwards.
-    const anchor = document.createElement("a");
-    anchor.href = launchUrl(port, options);
-    anchor.rel = "noopener";
-    anchor.style.display = "none";
-    document.body.appendChild(anchor);
-    anchor.click();
-    setTimeout(() => anchor.remove(), 0);
-  }
-
-  // After the protocol link: the bridge is expected on `port`, so that port
-  // alone is asked every half second, with a full sweep every two seconds
-  // for a bridge that landed on the next port because that one was busy.
-  async function waitForBridge(timeoutMs = 6000, port = 0) {
-    const startedAt = Date.now();
-    let looks = 0;
-    while (Date.now() - startedAt < timeoutMs) {
-      if (port && looks % 4 !== 3) {
-        const data = await pingPort(port);
-        if (data) {
-          const at = Date.now();
-          applyPing(port, data, at);
-          writeSharedProbe(port, data, at);
-          return probeView();
-        }
-      } else {
-        const probe = await probeLocalBridge({ force: true });
-        if (probe.alive) return probe;
-      }
-      looks += 1;
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    }
-    return probeLocalBridge({ force: true });
-  }
-
-  // Makes the bridge reachable and the window the assistant drives open, in
+  // Makes the bridge reachable and paired with this browser and, when the
+  // browser is switched on there, the window the assistant drives open, in
   // that order: the shared EFP window, or the assistant's own when the member
-  // picked one. The bridge outlives a window (closing Chrome leaves the
-  // bridge running), so a reachable bridge whose window is closed, or that
-  // has never opened this assistant's window, is asked for it through
-  // session.ensure; the protocol link would only find the bridge already
-  // running and do nothing. Resolves to the final probe, with `session`, its
-  // `sessionAlive`, and `error` set when the window could not be opened.
+  // picked one. The link does both of the first two: it starts a bridge that
+  // is not running and hands a running one this browser's key. The bridge
+  // outlives a window (closing Chrome leaves the bridge running), so a
+  // reachable bridge whose window is closed, or that has never opened this
+  // assistant's window, is asked for it through browser.session.ensure.
+  // Resolves to the final view, with `session`, its `sessionAlive`, and
+  // `error` set when the bridge or the window could not be had.
   async function ensureBrowserSession({ port, launchTimeoutMs = 8000, agentId = "" } = {}) {
     // The launch link and the reopen carry the configured start page, which
     // arrives with the connector list.
     await loadConnectors();
     const session = bridgeSessionName(agentId);
     const own = session !== DEFAULT_SESSION;
-    let probe = await probeLocalBridge({ force: true });
-    if (!probe.alive) {
-      const target = port || localBridgeConfig().preferred_port || PORT_RANGE[0];
-      launchBridge(target, { noBrowser: own });
-      probe = await waitForBridge(launchTimeoutMs, target);
-      if (!probe.alive) return { ...probe, session, sessionAlive: false, error: { code: "bridge_unreachable" } };
+    let view = await probeLocalBridge({ force: true });
+    if (view.state === "outdated") return { ...view, session, sessionAlive: false, error: { code: "bridge_outdated" } };
+    if (view.state !== "ready") {
+      const target = view.state === "not_paired" ? view.port : (port || localBridgeConfig().preferred_port || DEFAULT_PORT);
+      client().launch(launchOptions(target, { noBrowser: own }));
+      view = await client().waitFor({ timeoutMs: launchTimeoutMs, port: target });
+      if (view.state !== "ready") {
+        const code = view.state === "outdated" ? "bridge_outdated" : view.state === "not_paired" ? "bridge_not_paired" : "bridge_unreachable";
+        return { ...view, session, sessionAlive: false, error: { code } };
+      }
     }
-    if (sessionAliveFor(session) === true) return { ...probe, session, sessionAlive: true };
+    // The browser is the member's to switch on; a bridge without it has no
+    // window to open.
+    if (!client().capabilityOn("browser")) return { ...view, session, sessionAlive: false, browserOff: true };
+    if (sessionAliveFor(session)) return { ...view, session, sessionAlive: true };
     // A bridge that has just started is still launching Chrome itself; the
     // call queues behind that and returns once the window is up.
     const startUrl = windowStartUrl(agentId, own);
-    const outcome = await runLocalBridge("session.ensure", startUrl ? { url: startUrl } : {}, 60, session);
+    const outcome = await runLocalBridge("browser.session.ensure", startUrl ? { url: startUrl } : {}, { timeoutSeconds: 60, session });
     // Chrome lists a transient extra target for a moment after it starts; let
     // it settle so the tab count shown next to the status is the real one.
     await new Promise((resolve) => setTimeout(resolve, 1500));
-    probe = await probeLocalBridge({ force: true });
-    // A bridge too old to list its sessions cannot say whether the own
-    // window is open; the command's own answer stands in.
-    const listed = sessionAliveFor(session);
-    const sessionAlive = listed === null ? outcome.ok : listed;
-    if (!outcome.ok) return { ...probe, session, sessionAlive, error: outcome.error || { code: "session_not_running" } };
-    return { ...probe, session, sessionAlive };
+    view = await probeLocalBridge({ force: true });
+    const sessionAlive = sessionAliveFor(session);
+    if (!outcome.ok) return { ...view, session, sessionAlive, error: outcome.error || { code: "session_not_running" } };
+    return { ...view, session, sessionAlive };
   }
 
-  // ---- workspace files for page.upload and playbooks -------------------------
+  // ---- workspace files -----------------------------------------------------------
   //
-  // Chrome attaches only files on the member's computer, and the bridge holds
-  // no Portal credentials, so this page is the carrier: it pulls each file the
-  // runtime named through the Server files download (the request carries
-  // paths, names, and sizes, never bytes), POSTs it to the bridge's staging
-  // route, and runs the command with the staged ids in place of the paths.
+  // Chrome attaches only files on the member's computer, a folder there takes
+  // only files that are there, and the bridge holds no Portal credentials, so
+  // this page is the carrier in both directions. Towards the computer it
+  // pulls each file the runtime named through the Server files download (the
+  // request carries paths, names, and sizes, never bytes) and stages it on
+  // the bridge; towards the workspace it reads the bytes the bridge offers
+  // and posts them to the assistant's Server files upload.
 
   function workspaceFileUrl(agentId, path) {
     return `/a/${encodeURIComponent(agentId)}/api/server-files/download?paths=${encodeURIComponent(String(path))}`;
   }
 
   function bridgeFailure(code, message, hint) {
-    const error = new Error(message);
-    error.bridgeError = { code, message };
-    if (hint) error.bridgeError.hint = hint;
-    return error;
+    return client().failure(code, message, hint);
+  }
+
+  function errorOf(error, fallbackCode) {
+    if (error && error.bridgeError) return error.bridgeError;
+    return { code: fallbackCode, message: String(error && error.message ? error.message : error) };
   }
 
   async function fetchWorkspaceFile(agentId, file) {
@@ -607,71 +370,49 @@
     return response.blob();
   }
 
-  async function stageFile(port, file, blob) {
-    const form = new FormData();
-    form.append("file", blob, String(file.name || "file"));
-    let response;
-    try {
-      response = await fetchWithTimeout(`http://127.0.0.1:${port}/browser/files`, { method: "POST", mode: "cors", body: form }, STAGE_TIMEOUT_MS);
-    } catch (error) {
-      throw bridgeFailure(error && error.name === "AbortError" ? "bridge_timeout" : "bridge_unreachable", `The local bridge did not take ${file.name || file.path}.`);
-    }
-    let payload = null;
-    try {
-      payload = await response.json();
-    } catch (_error) {
-      payload = null;
-    }
-    const staged = payload && payload.ok === true && payload.data && payload.data.file;
-    if (!staged || !staged.id) {
-      const error = payload && payload.error && typeof payload.error === "object" ? payload.error : {};
-      throw bridgeFailure(error.code || "staging_failed", error.message || `Bridge returned HTTP ${response.status} while staging ${file.name || file.path}.`, error.hint);
-    }
-    return staged;
-  }
-
   function withoutFiles(params) {
     const next = {};
     Object.keys(params || {}).forEach((key) => { if (key !== "files") next[key] = params[key]; });
     return next;
   }
 
-  // Stages every file a page.upload or workflow.run request names and
-  // returns the params to run: file_ids for page.upload, the staged ids
-  // merged into vars for workflow.run. Resolves to {ok:false, error} when a
-  // file cannot be fetched or staged, so nothing partial reaches the page.
-  async function stageRequestFiles(agentId, action, params) {
-    const files = Array.isArray(params.files) ? params.files : [];
-    const lb = state.localBridge;
-    if (!lb.alive || !lb.port) {
-      const probe = await probeLocalBridge({ force: true, quick: true });
-      if (!probe.alive) {
-        return { ok: false, error: { code: "bridge_unreachable", message: "The local bridge is not running.", hint: "Open Connectors → Local bridge and start it." } };
-      }
-    }
-    if ((files.length && !lb.browserFiles) || (action === "workflow.run" && !lb.workflow)) {
-      return { ok: false, error: { code: "bridge_outdated", message: "The local bridge on this computer is too old to upload workspace files or run playbooks.", hint: "Ask the member to download the current bridge from Connectors → Local bridge, install it, and start it again." } };
-    }
+  // Pulls every workspace file a request names and stages it on the bridge
+  // for `purpose`. Resolves to {ok: true, staged: [{...file, id}]}, or to
+  // {ok: false, error} when a file cannot be fetched or staged, so nothing
+  // partial reaches the page or the folder.
+  async function stageWorkspaceFiles(agentId, files, purpose) {
+    const limit = Number(asObject(client().capability(purpose === "files" ? "files" : "browser")).max_file_bytes || 0);
     const staged = [];
     for (const file of files) {
       if (!file || typeof file !== "object" || !file.path) {
         return { ok: false, error: { code: "invalid_args", message: "A file entry has no workspace path." } };
       }
-      if (lb.maxFileBytes && Number(file.bytes) > lb.maxFileBytes) {
-        return { ok: false, error: { code: "payload_too_large", message: `${file.name || file.path} is larger than the bridge accepts (${Math.round(lb.maxFileBytes / (1024 * 1024))} MB).` } };
+      if (limit && Number(file.bytes) > limit) {
+        return { ok: false, error: { code: "payload_too_large", message: `${file.name || file.path} is larger than the bridge accepts (${Math.round(limit / (1024 * 1024))} MB).` } };
       }
       try {
         const blob = await fetchWorkspaceFile(agentId, file);
-        const entry = await stageFile(lb.port, file, blob);
+        const entry = await client().stage(blob, purpose, { name: String(file.name || "file") });
         staged.push({ ...file, id: entry.id });
       } catch (error) {
-        return { ok: false, error: error && error.bridgeError ? error.bridgeError : { code: "file_fetch_failed", message: String(error && error.message ? error.message : error) } };
+        return { ok: false, error: errorOf(error, "file_fetch_failed") };
       }
     }
+    return { ok: true, staged };
+  }
+
+  // Stages every file a browser.page.upload or browser.workflow.run request
+  // names and returns the params to run: file_ids for the upload, the staged
+  // ids merged into vars for the playbook.
+  async function stageRequestFiles(agentId, action, params) {
+    const files = Array.isArray(params.files) ? params.files : [];
+    const outcome = await stageWorkspaceFiles(agentId, files, "browser");
+    if (!outcome.ok) return outcome;
+    const staged = outcome.staged;
     const next = withoutFiles(params);
-    if (action === "page.upload") {
+    if (action === "browser.page.upload") {
       next.file_ids = staged.map((file) => file.id);
-    } else if (action === "workflow.run" && staged.length) {
+    } else if (action === "browser.workflow.run" && staged.length) {
       // Several files for one playbook variable become one comma-separated
       // value: the bridge splits it and attaches every staged file.
       next.vars = { ...(params.vars && typeof params.vars === "object" ? params.vars : {}) };
@@ -686,24 +427,202 @@
     return { ok: true, params: next, staged };
   }
 
+  // One page action runs several bridge commands; each gets an id of its own
+  // under the connector request's, so a page that reloads attaches each to
+  // the command it already started instead of all of them to the first.
+  function stepOptions(options, step) {
+    return { ...options, requestId: options.requestId ? `${options.requestId}:${step}` : "" };
+  }
+
+  function joinWorkspacePath(folder, name) {
+    const base = String(folder || "").replace(/\\/g, "/").replace(/^\.?\/+/, "").replace(/\/+$/, "");
+    if (!name) return base;
+    return base ? `${base}/${name}` : String(name);
+  }
+
+  // Posts bytes to the assistant's workspace the way the Files panel does:
+  // one multipart request with the target folder and the file.
+  async function uploadToWorkspace(agentId, folder, blob, name) {
+    const form = new FormData();
+    form.append("path", folder);
+    form.append("file", blob, name);
+    let response;
+    try {
+      response = await fetchWithTimeout(`/a/${encodeURIComponent(agentId)}/api/server-files/upload`, { method: "POST", credentials: "same-origin", body: form }, STAGE_TIMEOUT_MS);
+    } catch (error) {
+      throw bridgeFailure("workspace_upload_failed", `Could not put ${name} into the workspace: ${error && error.name === "AbortError" ? "timed out" : String(error && error.message ? error.message : error)}.`);
+    }
+    let payload = null;
+    try {
+      payload = await response.json();
+    } catch (_error) {
+      payload = null;
+    }
+    if (!response.ok || !payload || payload.success !== true) {
+      const detail = payload && (payload.error || payload.detail);
+      throw bridgeFailure("workspace_upload_failed", `Could not put ${name} into the workspace (HTTP ${response.status})${detail ? `: ${typeof detail === "string" ? detail : JSON.stringify(detail)}` : ""}.`, response.status === 413 ? "The file is larger than this Portal's upload limit." : "");
+    }
+    return payload;
+  }
+
+  // files.to_workspace: a file on the member's computer, copied into the
+  // assistant's workspace. The bridge offers it (files.send), the page reads
+  // the bytes and uploads them.
+  async function toWorkspace(agentId, params, options) {
+    const path = String(params.path || "").trim();
+    const folder = String(params.to || "").trim() || WORKSPACE_UPLOAD_FOLDER;
+    if (!path) return { ok: false, error: { code: "invalid_args", message: "path is required: the file on the member's computer." } };
+    if (!agentId) return { ok: false, error: { code: "workspace_upload_failed", message: "No assistant is selected on this page, so nothing can be put into its workspace." } };
+    const offered = await runLocalBridge("files.send", { path }, stepOptions(options, "send"));
+    if (!offered.ok) return offered;
+    const file = asObject(asObject(offered.result).file);
+    if (!file.id) return { ok: false, error: { code: "bridge_bad_response", message: "The local bridge offered no file to download." } };
+    const name = String(file.name || path.split(/[\\/]/).pop() || "file");
+    // The Portal's own upload limit is known to the page, so a file over it
+    // is refused here instead of after it has been read and sent.
+    const policy = typeof window.getChatUploadPolicy === "function" ? window.getChatUploadPolicy() : null;
+    const maxMb = policy && Number(policy.maxUploadMb) > 0 ? Number(policy.maxUploadMb) : 0;
+    if (maxMb && Number(file.bytes) > maxMb * 1024 * 1024) {
+      return { ok: false, error: { code: "file_too_large", message: `${name} is larger than this Portal's upload limit (${maxMb} MB).` } };
+    }
+    try {
+      const blob = await client().download(file.id);
+      const saved = await uploadToWorkspace(agentId, folder, blob, name);
+      // The path the assistant gets is the one it can use: relative to its
+      // workspace, built from the folder that was asked for. What the upload
+      // answers as target_path is where the server put the file on its own
+      // disk, which is not that.
+      // The workspace unpacks a zip on its own instead of storing it.
+      if (saved.mode === "zip_extract") {
+        return { ok: true, result: { path: joinWorkspacePath(folder, ""), name, bytes: Number(file.bytes) || blob.size || 0, extracted: true, extracted_count: Number(saved.extracted_count) || 0 } };
+      }
+      const storedName = String(saved.uploaded_filename || name);
+      return { ok: true, result: { path: joinWorkspacePath(folder, storedName), name: storedName, bytes: Number(file.bytes) || blob.size || 0 } };
+    } catch (error) {
+      return { ok: false, error: errorOf(error, "workspace_upload_failed") };
+    }
+  }
+
+  // files.from_workspace: workspace files, saved into a folder the member
+  // authorised. The page pulls each one, stages it, and has the bridge move
+  // it into place (files.save), which asks before it replaces a file.
+  async function fromWorkspace(agentId, params, options) {
+    const files = Array.isArray(params.files) ? params.files : [];
+    const dir = String(params.dir || params.to || "").trim();
+    if (!files.length) return { ok: false, error: { code: "invalid_args", message: "files is required: the workspace files to save." } };
+    if (!dir) return { ok: false, error: { code: "invalid_args", message: "dir is required: the folder on the member's computer." } };
+    if (!agentId) return { ok: false, error: { code: "file_fetch_failed", message: "No assistant is selected on this page, so its workspace files cannot be read." } };
+    const outcome = await stageWorkspaceFiles(agentId, files, "files");
+    if (!outcome.ok) return outcome;
+    const saved = [];
+    for (let index = 0; index < outcome.staged.length; index += 1) {
+      const file = outcome.staged[index];
+      const saveParams = { file_id: file.id, dir, name: String(file.name || "file") };
+      if (params.overwrite === true) saveParams.overwrite = true;
+      const result = await runLocalBridge("files.save", saveParams, stepOptions(options, `save:${index}`));
+      if (!result.ok) {
+        const error = { ...asObject(result.error) };
+        // What was saved before the one that failed stays saved.
+        if (saved.length && error.data === undefined) error.data = { files: saved };
+        return { ok: false, error };
+      }
+      const data = asObject(result.result);
+      saved.push({ path: String(data.path || ""), bytes: Number(data.bytes) || Number(file.bytes) || 0 });
+    }
+    return { ok: true, result: { files: saved } };
+  }
+
+  // ---- connector module ---------------------------------------------------------
+
+  function forwardable(action) {
+    return FORWARDED_JOB_COMMANDS.indexOf(action) >= 0 || FORWARDED_PREFIXES.some((prefix) => action.startsWith(prefix) && action.length > prefix.length);
+  }
+
+  // The job commands as the bridge takes them: the tool names a job by
+  // job_id, and it follows the terminal's jobs and no others.
+  function jobParams(action, params) {
+    if (action === "job.list") return { capability: "terminal" };
+    const next = {};
+    const id = params.id !== undefined ? params.id : params.job_id;
+    if (id !== undefined) next.id = String(id);
+    ["rev", "offset", "wait_seconds"].forEach((key) => { if (params[key] !== undefined) next[key] = params[key]; });
+    return next;
+  }
+
+  // The chat's title as the sessions panel shows it, for the bridge's audit
+  // log and its confirmation: what a person recognises the chat by.
+  function chatLabel(sessionId) {
+    if (!sessionId) return "";
+    try {
+      // The rows are compared, not selected by id: an id is never made part
+      // of a selector.
+      const rows = Array.from(document.querySelectorAll(".sessions-item-main[data-session-id]"));
+      const row = rows.find((candidate) => candidate.dataset && candidate.dataset.sessionId === String(sessionId));
+      return row && row.dataset.sessionName ? String(row.dataset.sessionName).slice(0, 120) : "";
+    } catch (_error) {
+      return "";
+    }
+  }
+
+  // The bridge's job travels with the result, so the assistant can ask after
+  // a command that keeps running; with an error only while the job has not
+  // ended (the page stopped waiting, the command did not stop).
+  function withJob(outcome) {
+    const job = outcome && outcome.job && outcome.job.id ? { id: String(outcome.job.id), state: String(outcome.job.state || "") } : null;
+    if (!outcome) return { ok: false, error: { code: "bridge_error", message: "Unknown bridge failure." } };
+    if (outcome.ok) {
+      const result = outcome.result;
+      if (job && result && typeof result === "object" && !Array.isArray(result) && !result.job) return { ok: true, result: { ...result, job } };
+      return { ok: true, result };
+    }
+    return { ok: false, error: outcome.error };
+  }
+
   const localBridgeModule = {
     type: LOCAL_BRIDGE_TYPE,
     probe: probeLocalBridge,
     async execute(request, context) {
       const action = String(request.action || "");
-      const params = request.params && typeof request.params === "object" ? request.params : {};
+      if (!forwardable(action)) {
+        return { ok: false, error: { code: "command_not_allowed", message: `The page does not forward ${action || "an empty action"} to the local bridge.`, hint: "Use an action of the browser, local_files or local_terminal tool." } };
+      }
+      const params = asObject(request.params);
       const agentId = String((context && context.agentId) || currentAgentId() || "");
+      const sessionId = String((context && context.sessionId) || "");
+      const requestId = String(request.id || request.request_id || "");
+      const options = {
+        requestId,
+        timeoutSeconds: request.timeout_seconds,
+        context: { agent_id: agentId, session_id: sessionId, label: chatLabel(sessionId) },
+        onJob: (job) => trackJob(requestId, job),
+      };
       // The window this assistant drives: the shared EFP window, or its own.
-      const session = bridgeSessionName(agentId);
-      if (action === "page.upload" || action === "workflow.run") {
+      if (action.startsWith("browser.")) options.session = bridgeSessionName(agentId);
+      if (action === "files.to_workspace") return toWorkspace(agentId, params, options);
+      if (action === "files.from_workspace") return fromWorkspace(agentId, params, options);
+      if (action === "browser.page.upload" || action === "browser.workflow.run") {
         if (!agentId && Array.isArray(params.files) && params.files.length) {
           return { ok: false, error: { code: "file_fetch_failed", message: "No assistant is selected on this page, so its workspace files cannot be read." } };
         }
         const staged = await stageRequestFiles(agentId, action, params);
         if (!staged.ok) return staged;
-        return runLocalBridge(action, staged.params, request.timeout_seconds, session);
+        return withJob(await runLocalBridge(action, staged.params, options));
       }
-      return runLocalBridge(action, params, request.timeout_seconds, session);
+      if (FORWARDED_JOB_COMMANDS.indexOf(action) >= 0) {
+        // One answer, a job still running included: the tool asks again.
+        const outcome = await runLocalBridge(action, jobParams(action, params), { ...options, requestId: "", follow: false, waitSeconds: Number(params.wait_seconds) || 0 });
+        // The bridge answers a stop with how the command ended, which for a
+        // command that was stopped is an error of its own ("stopped"). To
+        // whoever asked for the stop that is the success: the job has ended,
+        // and what it printed comes with it.
+        if (action === "job.stop" && outcome && !outcome.ok && outcome.job && ["done", "failed", "stopped", "denied"].indexOf(String(outcome.job.state || "")) >= 0) {
+          return { ok: true, result: { ...asObject(asObject(outcome.error).data), job: { id: String(outcome.job.id), state: String(outcome.job.state) } } };
+        }
+        return withJob(outcome);
+      }
+      // A program that keeps running (a server) answers as soon as it runs.
+      if (action === "terminal.run" && params.background === true) options.background = true;
+      return withJob(await runLocalBridge(action, params, options));
     },
   };
 
@@ -745,9 +664,10 @@
 
   // A request the chat page marks as replayed was sent to whoever watched the
   // run when it happened -- this very tab, maybe, before it was refreshed. It
-  // runs again only while the runtime still waits for its answer. A runtime
-  // that cannot say (no such endpoint, not reachable) is taken at its word, as
-  // before.
+  // runs again only while the runtime still waits for its answer; the bridge
+  // then attaches it to the command the first run started (the request's id
+  // travels with it), so nothing happens twice. A runtime that cannot say (no
+  // such endpoint, not reachable) is taken at its word, as before.
   async function connectorRequestStillPending(agentId, sessionId, requestId) {
     try {
       const { ok, payload } = await requestJson(
@@ -781,16 +701,250 @@
       state.handled.delete(first);
     }
     if (event.replayed && !(await connectorRequestStillPending(agentId, sessionId, requestId))) return;
+    inFlight.set(requestId, new Map());
     let outcome;
     try {
       outcome = await module.execute(request, { agentId, sessionId });
     } catch (error) {
       outcome = { ok: false, error: { code: "bridge_exception", message: String(error && error.message ? error.message : error) } };
+    } finally {
+      inFlight.delete(requestId);
     }
     await respond(agentId, sessionId, requestId, outcome);
   }
 
-  // ---- composer toggle ------------------------------------------------------
+  // The bridge jobs a connector request has under way, by the request's id:
+  // job id -> its last state. Kept so that a request the runtime gave up on
+  // does not leave its command behind.
+  const inFlight = new Map();
+
+  function trackJob(requestId, job) {
+    const jobs = inFlight.get(requestId);
+    if (jobs && job && job.id) jobs.set(String(job.id), String(job.state || ""));
+  }
+
+  // The runtime stopped waiting for a request (the member stopped the run, or
+  // the tool ran out of time) while its command is still on the bridge. Nobody
+  // will read that command's answer, and a confirmation card answered later
+  // would run something no one is waiting for: the command is stopped.
+  function abandonRequest(requestId) {
+    const jobs = inFlight.get(String(requestId || ""));
+    if (!jobs) return;
+    jobs.forEach((jobState, jobId) => {
+      if (["done", "failed", "stopped", "denied"].indexOf(jobState) >= 0) return;
+      client().stopJob(jobId).catch(() => {});
+    });
+  }
+
+  function handleConnectorResponded(detail) {
+    const { data } = eventData(detail);
+    if (data.ok !== false) return;
+    const code = String(data.error_code || "");
+    if (code !== "connector_timeout" && code !== "connector_cancelled") return;
+    abandonRequest(data.connector_request_id || data.id);
+  }
+
+  // ---- confirmation card ---------------------------------------------------------
+  //
+  // A command that needs the member's say (a command line no rule allows, a
+  // click with consequences, a file about to be replaced) stops on the bridge
+  // and waits. The card under the chat shows what the bridge asks, in the
+  // bridge's own words as plain text, with one button per answer it offers.
+  // The click goes to the bridge's approvals route, which nothing an
+  // assistant sends can reach; the card goes when the job moves on.
+
+  const APPROVAL_BUTTONS = {
+    once: { label: N_("Allow once"), primary: true },
+    chat: { label: N_("Allow in this chat"), primary: false },
+    always: { label: N_("Always allow"), primary: false },
+  };
+
+  function approvalRowId(id) {
+    return `${APPROVAL_ROW_PREFIX}${String(id).replace(/[^A-Za-z0-9_-]/g, "-")}`;
+  }
+
+  function textNode(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    node.textContent = String(text == null ? "" : text);
+    return node;
+  }
+
+  // The card, built node by node: nothing the bridge or the assistant wrote
+  // is ever parsed as markup.
+  function buildApprovalCard(entry) {
+    const approval = entry.approval;
+    const row = document.createElement("div");
+    row.id = approvalRowId(approval.id);
+    row.className = "message-row message-row-assistant portal-interactive-row portal-bridge-approval-row";
+    row.dataset.bridgeApproval = String(approval.id);
+
+    const card = document.createElement("div");
+    card.className = "portal-interactive-card is-permission portal-bridge-approval";
+    card.setAttribute("role", "group");
+    card.setAttribute("aria-label", t("Confirmation needed on your computer"));
+
+    const head = document.createElement("div");
+    head.className = "portal-interactive-head";
+    const icon = document.createElement("i");
+    icon.setAttribute("data-lucide", "shield-question");
+    icon.className = "w-4 h-4";
+    head.append(icon, textNode("span", "", t("Confirmation needed on your computer")));
+
+    const body = document.createElement("div");
+    body.className = "portal-interactive-body";
+    body.append(textNode("p", "portal-question-text", approval.title || t("The assistant wants to do something on your computer.")));
+    if (approval.detail) body.append(textNode("pre", "portal-panel-pre portal-interactive-preview portal-bridge-approval-detail", String(approval.detail).slice(0, 4000)));
+    const reasons = (Array.isArray(approval.reasons) ? approval.reasons : []).filter((reason) => typeof reason === "string" && reason.trim());
+    if (reasons.length) {
+      const list = document.createElement("ul");
+      list.className = "portal-bridge-approval-reasons";
+      reasons.slice(0, 8).forEach((reason) => list.append(textNode("li", "", reason)));
+      body.append(list);
+    }
+    const offered = (Array.isArray(approval.remember) ? approval.remember : ["once"]).filter((value) => APPROVAL_BUTTONS[value]);
+    if (!offered.length) offered.push("once");
+    if (offered.indexOf("always") >= 0 && approval.rule) {
+      const rule = document.createElement("p");
+      rule.className = "portal-bridge-approval-rule";
+      rule.append(textNode("span", "", t("Always allow adds this rule on your computer:")), document.createTextNode(" "), textNode("code", "", approval.rule));
+      body.append(rule);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "portal-interactive-actions";
+    const deny = textNode("button", "portal-btn", t("Deny"));
+    deny.type = "button";
+    deny.dataset.bridgeApprovalDecision = "deny";
+    actions.append(deny);
+    // Least far-reaching answer last, where the primary button of a card sits.
+    ["always", "chat", "once"].filter((value) => offered.indexOf(value) >= 0).forEach((value) => {
+      const spec = APPROVAL_BUTTONS[value];
+      const button = textNode("button", spec.primary ? "portal-btn is-primary" : "portal-btn", tv(spec.label));
+      button.type = "button";
+      button.dataset.bridgeApprovalDecision = "allow";
+      button.dataset.bridgeApprovalRemember = value;
+      actions.append(button);
+    });
+
+    // The line is there from the start, so a message does not move the card.
+    const message = textNode("p", "portal-interactive-msg portal-bridge-approval-msg", "");
+    message.dataset.interactiveMsg = "";
+    message.setAttribute("role", "status");
+
+    card.append(head, body, actions, message);
+    row.append(card);
+    return row;
+  }
+
+  // The card belongs to the chat the command was asked in.
+  function approvalVisibleHere(entry) {
+    const agent = String(currentAgentId() || "");
+    const session = String(currentSessionId() || "");
+    if (entry.agentId && agent && entry.agentId !== agent) return false;
+    if (entry.sessionId && session && entry.sessionId !== session) return false;
+    return true;
+  }
+
+  function mountApproval(entry) {
+    const list = document.getElementById("message-list");
+    const id = approvalRowId(entry.approval.id);
+    const existing = document.getElementById(id);
+    if (!list || !approvalVisibleHere(entry)) {
+      if (existing) existing.remove();
+      return false;
+    }
+    if (existing) return true;
+    list.append(buildApprovalCard(entry));
+    if (window.lucide && typeof window.lucide.createIcons === "function") {
+      try {
+        window.lucide.createIcons();
+      } catch (_error) {
+        /* icons are cosmetic */
+      }
+    }
+    revealApproval();
+    return true;
+  }
+
+  // Brings a card that has just appeared into view: it asks for a click, and
+  // sits under the reply, below what the member was reading. The transcript
+  // lays its rows out lazily, so the height the card adds is only known a
+  // frame or two after it was put there; the list is pinned to its end again
+  // then (a timer covers a tab whose frames are paused).
+  function revealApproval() {
+    const scroll = document.getElementById("message-scroll");
+    if (!scroll) return;
+    const pin = () => { scroll.scrollTop = scroll.scrollHeight; };
+    pin();
+    if (typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(() => {
+        pin();
+        window.requestAnimationFrame(pin);
+      });
+    }
+    setTimeout(pin, 300);
+  }
+
+  function showApproval(shown) {
+    const approval = shown && shown.approval;
+    if (!approval || !approval.id) return;
+    const context = asObject(shown.context || approval.context);
+    const entry = { approval, job: shown.job || null, agentId: String(context.agent_id || ""), sessionId: String(context.session_id || "") };
+    state.approvals.set(String(approval.id), entry);
+    if (!mountApproval(entry) && typeof window.showToast === "function") {
+      window.showToast(t("The local bridge is waiting for your confirmation in another chat."));
+    }
+  }
+
+  function retireApproval(id) {
+    state.approvals.delete(String(id));
+    const row = document.getElementById(approvalRowId(id));
+    if (row) row.remove();
+  }
+
+  // The transcript was drawn again (another chat, a reload of this one): the
+  // cards of this chat go back under it, the others leave.
+  function remountApprovals() {
+    state.approvals.forEach((entry) => mountApproval(entry));
+  }
+
+  async function onApprovalClick(button) {
+    const row = button.closest("[data-bridge-approval]");
+    if (!row || row.dataset.busy === "1") return;
+    const id = row.dataset.bridgeApproval;
+    const decision = button.dataset.bridgeApprovalDecision === "allow" ? "allow" : "deny";
+    const remember = button.dataset.bridgeApprovalRemember || "once";
+    const message = row.querySelector("[data-interactive-msg]");
+    row.dataset.busy = "1";
+    const others = Array.from(row.querySelectorAll("button")).filter((other) => other !== button && !other.disabled);
+    others.forEach((other) => { other.disabled = true; });
+    const restore = busy(button, t("Sending…"));
+    if (message) {
+      message.textContent = "";
+      message.classList.remove("is-error");
+    }
+    const outcome = await client().resolveApproval(id, decision, remember);
+    if (outcome.ok) {
+      retireApproval(id);
+      return;
+    }
+    restore();
+    others.forEach((other) => { other.disabled = false; });
+    row.dataset.busy = "";
+    const error = asObject(outcome.error);
+    // The bridge answered it already (five minutes passed, or another tab did).
+    if (error.code === "not_found" || error.code === "approval_not_pending") {
+      retireApproval(id);
+      return;
+    }
+    if (message) {
+      message.textContent = t("The answer did not reach the local bridge: {error}", { error: String(error.message || error.code || t("unknown error")) });
+      message.classList.add("is-error");
+    }
+  }
+
+  // ---- composer pill ---------------------------------------------------------
 
   function toggleKey(agentId) {
     return `${TOGGLE_KEY_PREFIX}${agentId || "none"}`;
@@ -819,12 +973,12 @@
   //
   // An assistant drives the shared EFP window (the bridge's default session)
   // unless the member picks an own window for it in the panel behind the
-  // arrow next to the composer's Browser pill: its commands then name the session
-  // agent-<assistant id>, which the bridge creates on the first command as a
-  // separate Chrome window and profile. Assistants with own windows work at
-  // the same time without touching each other's tabs; each window is signed
-  // in on its own. The choice is per assistant and per browser
-  // (localStorage), since the windows live on this computer.
+  // arrow next to the composer's Local bridge pill: its browser commands then
+  // name the session agent-<assistant id>, which the bridge creates on the
+  // first command as a separate Chrome window and profile. Assistants with
+  // own windows work at the same time without touching each other's tabs;
+  // each window is signed in on its own. The choice is per assistant and per
+  // browser (localStorage), since the windows live on this computer.
 
   function windowKey(agentId) {
     return `${WINDOW_KEY_PREFIX}${agentId || "none"}`;
@@ -849,9 +1003,9 @@
     }
   }
 
-  // The bridge session an assistant's commands run in. A session name holds
-  // letters, digits, dot, underscore, and hyphen; an assistant id is a UUID,
-  // and anything else is made to fit.
+  // The bridge session an assistant's browser commands run in. A session
+  // name holds letters, digits, dot, underscore, and hyphen; an assistant id
+  // is a UUID, and anything else is made to fit.
   function bridgeSessionName(agentId) {
     if (!agentId || windowChoice(agentId) !== WINDOW_OWN) return DEFAULT_SESSION;
     const safe = String(agentId).replace(/[^A-Za-z0-9_.-]/g, "-");
@@ -867,11 +1021,12 @@
     return button ? { button, text, wrap, menu, popover } : null;
   }
 
-  // The pill's look for one state. Its text is "Browser" whether the browser
-  // is on or off: the tint says which (aria-pressed for a screen reader), as
-  // for the other composer pills. The text changes only where a click does
-  // something other than switching: set the connector up, start the browser.
-  // `own` says the assistant drives a window of its own, which shows as the
+  // The pill's look for one state. Its text is "Local bridge" whether the
+  // bridge is on or off for the chat: the tint says which (aria-pressed for a
+  // screen reader), as for the other composer pills. The text changes only
+  // where a click does something other than switching: set the connector up,
+  // start the bridge, connect it to this browser, replace an old one. `own`
+  // says the assistant drives a browser window of its own, which shows as the
   // pill's icon (a window instead of the globe) and in the arrow's label, so
   // it is seen without opening the panel.
   function applyToggleView(view) {
@@ -883,14 +1038,14 @@
     button.dataset.state = view.mode;
     button.setAttribute("aria-pressed", view.mode === "on" ? "true" : "false");
     button.classList.toggle("is-active", view.mode === "on");
-    button.classList.toggle("is-muted", view.mode === "offline" || view.mode === "setup");
+    button.classList.toggle("is-muted", ["offline", "setup", "connect", "outdated"].indexOf(view.mode) >= 0 || Boolean(view.empty));
     button.title = view.title || "";
-    if (text) text.textContent = view.label || t("Browser");
+    if (text) text.textContent = view.label || t("Local bridge");
     const own = Boolean(view.own);
     button.querySelectorAll("[data-browser-icon]").forEach((icon) => {
       icon.classList.toggle("hidden", icon.dataset.browserIcon !== (own ? "own" : "shared"));
     });
-    // The arrow is the pill's other half while there is a window to talk
+    // The arrow is the pill's other half while there is a bridge to talk
     // about; until the connector is set up the pill is a single button.
     const allowed = popoverAllowed();
     if (menu) {
@@ -903,6 +1058,8 @@
     if (wrap) wrap.classList.toggle("has-menu", Boolean(menu) && allowed);
     if (!allowed) closeWindowPopover();
   }
+
+  const CAPABILITY_LABELS = { browser: N_("Browser"), files: N_("Files"), terminal: N_("Terminal"), mobile: N_("Mobile recording") };
 
   async function renderToggle({ probe = true } = {}) {
     if (!toggleElements()) return;
@@ -917,41 +1074,54 @@
       return;
     }
     if (!localBridgeEnabled()) {
-      applyToggleView({ mode: "setup", label: t("Set up browser"), title: t("Open Connectors to set up the browser.") });
+      applyToggleView({ mode: "setup", label: t("Set up local bridge"), title: t("Open Connectors to set up the local bridge.") });
       return;
     }
     // Which window the assistant drives shows on the pill (icon, arrow label)
-    // in every state that has a window to talk about, on or off.
+    // in every state that has a bridge to talk about, on or off.
     const own = windowChoice(agentId) === WINDOW_OWN;
     if (!toggleOn(agentId)) {
-      applyToggleView({ mode: "off", own, label: t("Browser"), title: t("The assistant does not use the browser in this chat. Click to switch on.") });
+      applyToggleView({ mode: "off", own, label: t("Local bridge"), title: t("The assistant does not use your computer in this chat. Click to switch on.") });
       renderWindowPopover(agentId);
       return;
     }
-    const status = probe ? await probeLocalBridge() : { alive: state.localBridge.alive };
-    if (!status.alive) {
-      // A click starts the browser, so the pill says that rather than
-      // naming the bridge, which members need not know about.
-      applyToggleView({ mode: "offline", own, label: t("Start browser"), title: t("The browser is not running on this computer. Click to start it.") });
+    const view = probe ? await probeLocalBridge() : bridgeView();
+    if (view.state === "not_running") {
+      applyToggleView({ mode: "offline", own, label: t("Start local bridge"), title: t("The local bridge is not running on this computer. Click to start it.") });
       renderWindowPopover(agentId);
       scheduleOfflineRecheck();
       return;
     }
+    if (view.state === "outdated") {
+      applyToggleView({ mode: "outdated", own, label: t("Update local bridge"), title: t("The local bridge on this computer is older than this Portal. Click to download the current one.") });
+      renderWindowPopover(agentId);
+      scheduleOfflineRecheck();
+      return;
+    }
+    if (view.state === "not_paired") {
+      applyToggleView({ mode: "connect", own, label: t("Connect local bridge"), title: t("The local bridge on this computer does not know this browser yet. Click to connect it.") });
+      renderWindowPopover(agentId);
+      // Another tab, or the Connectors panel, may connect it meanwhile.
+      scheduleOfflineRecheck();
+      return;
+    }
     resetOfflineBackoff();
+    const capabilities = assistantCapabilities();
     applyToggleView({
       mode: "on",
       own,
-      label: t("Browser"),
-      title: own
-        ? t("The assistant uses its own browser window in this chat. Click to switch off.")
-        : t("The assistant can use the browser in this chat. Click to switch off."),
+      empty: !capabilities.length,
+      label: t("Local bridge"),
+      title: capabilities.length
+        ? t("The assistant can use your computer in this chat: {capabilities}. Click to switch off.", { capabilities: capabilities.map((name) => tv(CAPABILITY_LABELS[name])).join(", ") })
+        : t("Nothing is switched on in the bridge settings on this computer, so the assistant cannot use it. The arrow opens them."),
     });
     renderWindowPopover(agentId);
   }
 
-  // Schedules the next look for a bridge while the composer says offline,
-  // unless one is already pending: a redraw while waiting leaves the wait as
-  // it is. Each look waits twice as long as the one before, up to the
+  // Schedules the next look for a bridge while the composer waits for one,
+  // unless a look is already pending: a redraw while waiting leaves the wait
+  // as it is. Each look waits twice as long as the one before, up to the
   // maximum. A look that comes due while the tab is hidden waits for the tab
   // instead (onTabVisible). Returns the wait it scheduled, 0 when a look was
   // already pending.
@@ -988,18 +1158,27 @@
     await renderToggle({ probe: false });
   }
 
-  // The member is back at this tab: a bridge started meanwhile is wanted now,
-  // so a pending or long-scheduled look happens at once, at the short wait.
+  // The member is back at this tab: a bridge started, connected or replaced
+  // meanwhile is wanted now, so a pending or long-scheduled look happens at
+  // once, at the short wait. With the pill on, the bridge is asked again
+  // too: the member may be coming back from its settings page, and what they
+  // switched on there belongs in the next message.
   function onTabVisible() {
     const elements = toggleElements();
-    if (!elements || elements.button.dataset.state !== "offline") return;
+    if (!elements) return;
+    const mode = elements.button.dataset.state;
+    if (mode === "on") {
+      probeLocalBridge({ force: true });
+      return;
+    }
+    if (["offline", "outdated", "connect"].indexOf(mode) < 0) return;
     if (!offlineRecheckPending && !offlineRecheck) return;
     resetOfflineBackoff();
     recheckOffline();
   }
 
-  // Probe now and redraw: the Mobile testing panel calls this when it finds
-  // or starts the bridge, so the composer does not keep saying offline.
+  // Probe now and redraw: for whoever starts or changes the bridge outside
+  // the pill.
   async function refreshToggle() {
     resetOfflineBackoff();
     await probeLocalBridge({ force: true });
@@ -1012,14 +1191,22 @@
     if (!elements || !agentId) return;
     resetOfflineBackoff();
     const mode = elements.button.dataset.state;
+    const own = windowChoice(agentId) === WINDOW_OWN;
     if (mode === "setup") {
       window.location.hash = "#/connectors/local_bridge";
       return;
     }
-    if (mode === "offline") {
-      applyToggleView({ mode: "offline", own: windowChoice(agentId) === WINDOW_OWN, label: t("Starting…"), title: t("Starting the browser on this computer.") });
-      const probe = await ensureBrowserSession({ agentId });
-      if (!probe.alive) {
+    if (mode === "outdated") {
+      closeWindowPopover();
+      window.location.hash = "#/connectors/local_bridge?step=1";
+      return;
+    }
+    if (mode === "offline" || mode === "connect") {
+      applyToggleView(mode === "offline"
+        ? { mode, own, label: t("Starting…"), title: t("Starting the local bridge on this computer.") }
+        : { mode, own, label: t("Connecting…"), title: t("Connecting the local bridge on this computer to this browser.") });
+      const view = await ensureBrowserSession({ agentId });
+      if (view.state !== "ready") {
         // The setup steps replace the chat; a panel left open would wait
         // there for the member's return.
         closeWindowPopover();
@@ -1036,15 +1223,54 @@
     await renderToggle({ probe: true });
   }
 
-  // ---- window panel (the arrow next to the Browser pill) ---------------------
+  // ---- bridge panel (the arrow next to the Local bridge pill) ---------------------
 
-  // The panel has something to say once the connector is set up: which
-  // window this assistant drives and whether that window is open.
+  // The panel has something to say once the connector is set up: what is
+  // switched on on this computer, which window this assistant drives and
+  // whether that window is open.
   function popoverAllowed() {
     const elements = toggleElements();
     if (!elements || !elements.popover) return false;
     const mode = elements.button.dataset.state;
-    return mode === "on" || mode === "off" || mode === "offline";
+    return ["on", "off", "offline", "connect", "outdated"].indexOf(mode) >= 0;
+  }
+
+  // One capability's line: whether it is on, and what that covers.
+  function capabilityStatus(name, view) {
+    if (view.state !== "ready") return { text: "–", tone: "" };
+    const block = asObject(client().capability(name));
+    if (block.enabled !== true) return { text: t("Off"), tone: "" };
+    if (name === "files") {
+      const count = Array.isArray(block.folders) ? block.folders.length : 0;
+      return { text: tn(count, "On, {n} folder", "On, {n} folders"), tone: "ok" };
+    }
+    if (name === "terminal" && block.shell) return { text: t("On, {shell}", { shell: String(block.shell) }), tone: "ok" };
+    return { text: t("On"), tone: "ok" };
+  }
+
+  // Fills every [data-bridge-capability-state="<name>"] under `root`.
+  function renderCapabilityLines(root, view) {
+    root.querySelectorAll("[data-bridge-capability-state]").forEach((node) => {
+      const status = capabilityStatus(node.dataset.bridgeCapabilityState, view);
+      node.textContent = status.text;
+      node.dataset.tone = status.tone;
+    });
+  }
+
+  // The link to the bridge's own settings page, on this computer: there, not
+  // here, the member switches things on and off.
+  function renderSettingsLinks(root, view) {
+    root.querySelectorAll("[data-bridge-settings-link]").forEach((link) => {
+      const url = view.state === "ready" ? String(view.settingsUrl || "") : "";
+      if (url) {
+        link.setAttribute("href", url);
+        link.removeAttribute("aria-disabled");
+      } else {
+        link.removeAttribute("href");
+        link.setAttribute("aria-disabled", "true");
+      }
+      link.classList.toggle("is-disabled", !url);
+    });
   }
 
   function renderWindowPopover(agentId) {
@@ -1055,21 +1281,28 @@
     popover.querySelectorAll('input[name="composer-browser-window"]').forEach((input) => {
       input.checked = input.value === choice;
     });
-    const lb = state.localBridge;
+    const view = bridgeView();
+    renderCapabilityLines(popover, view);
+    renderSettingsLinks(popover, view);
     const session = bridgeSessionName(agentId);
+    const browserOn = client().capabilityOn("browser");
     const alive = sessionAliveFor(session);
     let text;
     let tone = "";
-    if (!lb.alive) {
-      text = t("Browser not running");
-    } else if (alive === true) {
-      const entry = lb.sessions[session];
+    if (view.state === "not_running") {
+      text = t("Local bridge not running");
+    } else if (view.state === "outdated") {
+      text = t("Local bridge needs an update");
+    } else if (view.state === "not_paired") {
+      text = t("Local bridge not connected to this browser");
+    } else if (!browserOn) {
+      text = t("Browser is switched off in the bridge settings");
+    } else if (alive) {
+      const entry = client().browserSessions()[session];
       text = tn(entry ? entry.tabCount : 0, "Window open ({n} tab)", "Window open ({n} tabs)");
       tone = "ok";
-    } else if (alive === false) {
-      text = choice === WINDOW_OWN ? t("Window not open yet") : t("Window closed");
     } else {
-      text = t("Update the bridge to see whether this window is open.");
+      text = choice === WINDOW_OWN ? t("Window not open yet") : t("Window closed");
     }
     const stateNode = popover.querySelector("[data-browser-window-state]");
     if (stateNode) {
@@ -1077,7 +1310,7 @@
       stateNode.dataset.tone = tone;
     }
     const openButton = popover.querySelector("[data-browser-window-open]");
-    if (openButton) openButton.classList.toggle("hidden", !lb.alive || alive === true);
+    if (openButton) openButton.classList.toggle("hidden", view.state !== "ready" || !browserOn || alive);
   }
 
   function windowPopoverOpen() {
@@ -1099,6 +1332,11 @@
       const checked = elements.popover.querySelector('input[name="composer-browser-window"]:checked');
       if (checked) checked.focus();
     }
+    // What is switched on may have changed since the last look (the member
+    // was just on the bridge's settings page): ask, and draw it again.
+    probeLocalBridge({ force: true }).then(() => {
+      if (windowPopoverOpen()) renderWindowPopover(currentAgentId());
+    });
   }
 
   function closeWindowPopover() {
@@ -1120,9 +1358,9 @@
     setWindowChoice(agentId, own ? WINDOW_OWN : WINDOW_SHARED);
     resetOfflineBackoff();
     await renderToggle({ probe: false });
-    // An own window picked while the browser is on for this chat is opened
+    // An own window picked while the bridge is on for this chat is opened
     // now, so the member can sign in there before the assistant needs it.
-    if (own && toggleOn(agentId) && state.localBridge.alive && sessionAliveFor(bridgeSessionName(agentId)) !== true) {
+    if (own && toggleOn(agentId) && client().capabilityOn("browser") && !sessionAliveFor(bridgeSessionName(agentId))) {
       await openAssistantWindow();
     }
   }
@@ -1132,14 +1370,16 @@
     const elements = toggleElements();
     if (!agentId || !elements || !elements.popover) return;
     const stateNode = elements.popover.querySelector("[data-browser-window-state]");
+    const restore = busy(elements.popover.querySelector("[data-browser-window-open]"), t("Opening…"));
     if (stateNode) {
       stateNode.textContent = t("Opening window…");
       stateNode.dataset.tone = "";
     }
-    const probe = await ensureBrowserSession({ agentId });
+    const view = await ensureBrowserSession({ agentId });
+    restore();
     await renderToggle({ probe: false });
-    if (probe.error && stateNode) {
-      const error = probe.error;
+    if (view.error && stateNode) {
+      const error = view.error;
       stateNode.textContent = troubleshootFor(error) || String(error.message || error.code || t("The window could not be opened."));
       stateNode.dataset.tone = "warn";
     }
@@ -1191,6 +1431,12 @@
       if (input) onWindowChoice(input.value);
     });
     popover.addEventListener("click", (event) => {
+      // A settings link with nowhere to go (no bridge to open it on).
+      const settings = event.target.closest("[data-bridge-settings-link]");
+      if (settings && settings.getAttribute("aria-disabled") === "true") {
+        event.preventDefault();
+        return;
+      }
       const open = event.target.closest("[data-browser-window-open]");
       if (!open) return;
       event.preventDefault();
@@ -1198,17 +1444,45 @@
     });
   }
 
+  // What the assistant needs to address the member's computer: its system,
+  // the default shell and home when the terminal is on, the authorised
+  // folders when files are on. All of it is what /ping said.
+  function computerHint(view, capabilities) {
+    const computer = {};
+    if (view.os) computer.os = String(view.os);
+    if (capabilities.indexOf("terminal") >= 0) {
+      const terminal = asObject(client().capability("terminal"));
+      if (terminal.shell) computer.shell = String(terminal.shell);
+      if (terminal.home) computer.home = String(terminal.home);
+    }
+    if (capabilities.indexOf("files") >= 0) {
+      const folders = asObject(client().capability("files")).folders;
+      computer.folders = (Array.isArray(folders) ? folders : [])
+        .filter((folder) => folder && typeof folder === "object" && folder.path)
+        .slice(0, 32)
+        .map((folder) => ({ path: String(folder.path), access: folder.access === "write" ? "write" : "read" }));
+    }
+    return computer;
+  }
+
+  // The top-level `connectors` hint of a chat post: this tab, and what is
+  // switched on on the member's computer as the last probe read it. Nothing
+  // is sent while the pill is off, the bridge cannot be driven, or nothing
+  // an assistant could use is switched on there.
   function chatRequestConnectors(agentId) {
     const agent = agentId || currentAgentId();
     if (!state.featureEnabled || !agent || !isChromium()) return null;
     if (!localBridgeEnabled() || !toggleOn(agent)) return null;
-    if (!state.localBridge.alive) return null;
+    const view = bridgeView();
+    if (view.state !== "ready") return null;
+    const capabilities = assistantCapabilities();
+    if (!capabilities.length) return null;
     return {
-      [LOCAL_BRIDGE_TYPE]: { client_id: clientId(), protocol_version: PROTOCOL_VERSION },
+      [LOCAL_BRIDGE_TYPE]: { client_id: clientId(), protocol_version: PROTOCOL_VERSION, capabilities, computer: computerHint(view, capabilities) },
     };
   }
 
-  // ---- connector panel (Connectors → Local bridge) --------------------------
+  // ---- connector panel (Connectors > Local bridge) --------------------------
 
   function panelStatus(root, key, text, tone) {
     const node = root.querySelector(`[data-connector-status="${key}"]`);
@@ -1225,35 +1499,75 @@
     node.classList.toggle("hidden", !html);
   }
 
+  function panelPort(root) {
+    return Number(root.querySelector('[data-connector-field="preferred_port"]')?.value) || undefined;
+  }
+
+  // The start link and, for where the link is blocked, the same link as a
+  // command to run by hand. Both carry this browser's pairing key.
+  function renderPanelLaunch(root, view) {
+    const options = launchOptions(view.state === "not_paired" ? view.port : panelPort(root));
+    const launchLink = root.querySelector("[data-connector-launch-link]");
+    if (launchLink) launchLink.href = client().startLink(options);
+    const label = root.querySelector("[data-connector-launch-label]");
+    // A running bridge that does not know this browser is connected, not started.
+    if (label) label.textContent = view.state === "not_paired" ? t("Connect") : t("Start bridge");
+    const command = root.querySelector("[data-connector-launch-command]");
+    if (command) command.textContent = client().launchCommand(options);
+  }
+
   async function refreshPanelStatus(root, { force = true } = {}) {
     panelStatus(root, "bridge", t("checking…"), "");
-    const probe = await probeLocalBridge({ force });
-    const bridgeStatus = probe.version
-      ? t("running on port {port} (v{version})", { port: probe.port, version: probe.version })
-      : t("running on port {port}", { port: probe.port });
-    panelStatus(root, "bridge", probe.alive ? bridgeStatus : t("not detected"), probe.alive ? "ok" : "warn");
-    const sessionStatus = probe.sessionAlive
-      ? tn(probe.tabCount || 0, "Chrome window open ({n} tab)", "Chrome window open ({n} tabs)")
-      : t("Chrome window closed (Start bridge reopens it)");
-    panelStatus(root, "session", probe.alive ? sessionStatus : "–", probe.sessionAlive ? "ok" : "");
-    const mobile = MOBILE_STATUS[probe.alive ? probe.mobile || "outdated" : ""];
+    const view = await probeLocalBridge({ force });
+    let bridgeStatus = t("not detected");
+    let bridgeTone = "warn";
+    if (view.state === "ready") {
+      bridgeStatus = view.version
+        ? t("running on port {port} (v{version})", { port: view.port, version: view.version })
+        : t("running on port {port}", { port: view.port });
+      bridgeTone = "ok";
+    } else if (view.state === "not_paired") {
+      bridgeStatus = t("running on port {port}, not connected to this browser yet (click Connect in step 2)", { port: view.port });
+    } else if (view.state === "outdated") {
+      bridgeStatus = view.version
+        ? t("version {version} on port {port} is older than this Portal (download it again in step 1)", { port: view.port, version: view.version })
+        : t("the bridge on port {port} is older than this Portal (download it again in step 1)", { port: view.port });
+    }
+    panelStatus(root, "bridge", bridgeStatus, bridgeTone);
+    const browserOn = client().capabilityOn("browser");
+    let sessionStatus = "–";
+    if (view.state === "ready" && browserOn) {
+      sessionStatus = view.sessionAlive
+        ? tn(view.tabCount || 0, "Chrome window open ({n} tab)", "Chrome window open ({n} tabs)")
+        : t("Chrome window closed (Start bridge reopens it)");
+    }
+    panelStatus(root, "session", sessionStatus, view.sessionAlive ? "ok" : "");
+    renderCapabilityLines(root, view);
+    renderSettingsLinks(root, view);
+    renderPanelLaunch(root, view);
+    const mobile = MOBILE_STATUS[mobileState(view)];
     panelStatus(root, "mobile", tv(mobile.short), mobile.tone);
     panelStatus(root, "mobile-detail", tv(mobile.detail), mobile.tone);
     root.querySelectorAll("[data-connector-step]").forEach((section) => {
       const step = section.dataset.connectorStep;
-      // Step 3 is browser automation (tested and switched on), step 4 mobile
-      // recording (the bridge has it and mobile-auto next to it).
-      const done = (step === "2" && probe.alive) || (step === "3" && root.dataset.lastVerified && root.dataset.enabled === "true") || (step === "4" && probe.alive && probe.mobile === "ready");
+      // Step 2 is done with a bridge this browser can drive, step 3 once
+      // something an assistant can use is switched on there; step 4 is the
+      // chats (tested and switched on), step 5 mobile recording (switched on
+      // on this computer, with mobile-auto next to the bridge).
+      const done = (step === "2" && view.state === "ready")
+        || (step === "3" && view.state === "ready" && assistantCapabilities().length > 0)
+        || (step === "4" && root.dataset.lastVerified && root.dataset.enabled === "true")
+        || (step === "5" && mobileState(view) === "ready");
       section.classList.toggle("is-done", Boolean(done));
     });
-    return probe;
+    return view;
   }
 
   // The short and detail texts are catalogue keys (N_), shown through tv().
   const MOBILE_STATUS = {
     "": { short: "–", tone: "", detail: N_("Start the bridge (step 2) to check.") },
     ready: { short: N_("ready"), tone: "ok", detail: N_("Ready. Add your BrowserStack username and access key under Connectors → BrowserStack, then choose Recording in an assistant's chat.") },
-    outdated: { short: N_("not in this bridge"), tone: "warn", detail: N_("This bridge is older than mobile recording. Download the package again (step 1), run its installer, and start the bridge again.") },
+    off: { short: N_("switched off"), tone: "warn", detail: N_("Mobile recording is switched off in the bridge settings on this computer. Open Bridge settings above and switch it on.") },
     no_mobile_auto: { short: N_("mobile-auto missing"), tone: "warn", detail: N_("mobile-auto is not next to the bridge. Unzip the whole package again (step 1) into the same folder, then start the bridge again.") },
   };
 
@@ -1263,6 +1577,15 @@
     const code = String((error && error.code) || "");
     if (code === "bridge_unreachable" || code === "bridge_timeout") {
       return t("The bridge is not running. Go back to step 2 and start it; if you just installed it, allow the efp-bridge link when Chrome asks.");
+    }
+    if (code === "bridge_not_paired" || code === "not_paired") {
+      return t("The bridge runs but does not know this browser. Click Connect in step 2 and allow the efp-bridge link; where the link is blocked, run the command shown under it.");
+    }
+    if (code === "bridge_outdated") {
+      return t("Your bridge is older than this Portal. Download the bridge again (step 1), run the installer once more, and start it again.");
+    }
+    if (code === "capability_disabled") {
+      return t("That is switched off in the bridge settings on this computer. Open Bridge settings and switch it on.");
     }
     if (code === "devtools_unavailable") {
       return t("Chrome refused to expose its DevTools port. Check that the RemoteDebuggingAllowed policy is not set to false in chrome://policy.");
@@ -1287,14 +1610,24 @@
 
   async function runPanelTest(root) {
     setPanelResult(root, "test", esc(t("Testing the bridge…")), "");
-    const probe = await refreshPanelStatus(root, { force: true });
-    if (!probe.alive) {
-      const hint = troubleshootFor({ code: "bridge_unreachable" });
-      setPanelResult(root, "test", `<strong>${esc(t("Bridge not detected."))}</strong> ${esc(hint)}`, "error");
-      await recordVerification(root, false, { reason: "bridge_unreachable" });
+    const view = await refreshPanelStatus(root, { force: true });
+    if (view.state !== "ready") {
+      const code = view.state === "outdated" ? "bridge_outdated" : view.state === "not_paired" ? "bridge_not_paired" : "bridge_unreachable";
+      const headline = view.state === "not_running" ? t("Bridge not detected.") : view.state === "outdated" ? t("Bridge too old.") : t("Bridge not connected.");
+      setPanelResult(root, "test", `<strong>${esc(headline)}</strong> ${esc(troubleshootFor({ code }))}`, "error");
+      await recordVerification(root, false, { reason: code });
       return;
     }
-    const outcome = await runLocalBridge("tab.list", {}, 20);
+    if (!client().capabilityOn("browser")) {
+      // No window to list: a bridge this browser can drive is the whole test.
+      const reached = view.version
+        ? t("Bridge v{version} on port {port}. The browser is switched off in its settings on this computer, so there is no window to list.", { version: view.version, port: view.port })
+        : t("Bridge on port {port}. The browser is switched off in its settings on this computer, so there is no window to list.", { port: view.port });
+      setPanelResult(root, "test", `<strong>${esc(t("Connected."))}</strong> ${esc(reached)}`, "success");
+      await recordVerification(root, true, { version: view.version, port: view.port, browser: false });
+      return;
+    }
+    const outcome = await runLocalBridge("browser.tab.list", {}, { timeoutSeconds: 20 });
     if (!outcome.ok) {
       const error = outcome.error || {};
       const hint = troubleshootFor(error) || String(error.hint || "");
@@ -1308,7 +1641,7 @@
       tabs.length,
       "Bridge v{version} on port {port}; {n} tab in your EFP browser window.",
       "Bridge v{version} on port {port}; {n} tabs in your EFP browser window.",
-      { version: probe.version || "?", port: probe.port }
+      { version: view.version || "?", port: view.port }
     );
     setPanelResult(
       root,
@@ -1316,7 +1649,7 @@
       `<strong>${esc(t("Connected."))}</strong> ${esc(summary)}${rows ? `<ul class="portal-connector-tab-list">${rows}</ul>` : ""}`,
       "success"
     );
-    await recordVerification(root, true, { version: probe.version, port: probe.port, tab_count: tabs.length });
+    await recordVerification(root, true, { version: view.version, port: view.port, tab_count: tabs.length });
   }
 
   async function recordVerification(root, ok, details) {
@@ -1340,8 +1673,7 @@
     const type = root.dataset.connectorType || LOCAL_BRIDGE_TYPE;
     const enabled = Boolean(root.querySelector('[data-connector-field="enabled"]')?.checked);
     const autoEnable = Boolean(root.querySelector('[data-connector-field="auto_enable_in_new_chats"]')?.checked);
-    const portInput = root.querySelector('[data-connector-field="preferred_port"]');
-    const preferredPort = portInput ? Number(portInput.value) || PORT_RANGE[0] : PORT_RANGE[0];
+    const preferredPort = panelPort(root) || DEFAULT_PORT;
     setPanelResult(root, "save", esc(t("Saving…")), "");
     const { ok, payload } = await requestJson(`/api/connectors/${encodeURIComponent(type)}`, {
       method: "PUT",
@@ -1353,7 +1685,7 @@
       return;
     }
     root.dataset.enabled = enabled ? "true" : "false";
-    setPanelResult(root, "save", esc(enabled ? t("Saved. New chats can use your local browser.") : t("Saved. Assistants will not use your local browser.")), "success");
+    setPanelResult(root, "save", esc(enabled ? t("Saved. New chats can use the local bridge.") : t("Saved. Assistants will not use the local bridge.")), "success");
     await loadConnectors({ force: true });
     await refreshPanelStatus(root, { force: false });
     await renderToggle({ probe: false });
@@ -1401,58 +1733,128 @@
     if (label) label.textContent = t("Download for {platform}", { platform: match.dataset.label || platform });
   }
 
+  // Start bridge, or Connect: the link starts a bridge that is not running
+  // and hands a running one this browser's key, then the EFP window opens
+  // where the browser is switched on.
+  async function runPanelLaunch(root) {
+    setPanelResult(root, "launch", esc(t("Starting the bridge… allow the efp-bridge link if Chrome asks.")), "");
+    const view = await ensureBrowserSession({ port: panelPort(root) });
+    // The markup around a sentence's words is built here and passed in as
+    // a placeholder, so each sentence stays one catalogue key.
+    const running = `<strong>${esc(t("Bridge is running"))}</strong>`;
+    if (view.state === "ready" && view.sessionAlive) {
+      setPanelResult(root, "launch", t("{running} on port {port} and the EFP browser window is open. Test it under In your chats below.", { running, port: esc(view.port) }), "success");
+    } else if (view.state === "ready" && view.browserOff) {
+      setPanelResult(root, "launch", t("{running} on port {port}. The browser is switched off in its settings on this computer, so no window opened.", { running, port: esc(view.port) }), "success");
+    } else if (view.state === "ready") {
+      const error = view.error || {};
+      const hint = troubleshootFor(error) || String(error.hint || "");
+      const failure = `${esc(error.code || "error")} ${esc(error.message || "")}`;
+      setPanelResult(root, "launch", `${t("{running} on port {port}, but its Chrome window did not open: {error}", { running, port: esc(view.port), error: failure })}${hint ? `<br>${esc(hint)}` : ""}`, "error");
+    } else if (view.state === "not_paired") {
+      setPanelResult(root, "launch", `<strong>${esc(t("The bridge runs but is not connected to this browser yet."))}</strong> ${esc(t("If Chrome asked about the efp-bridge link, allow it and click Connect again. Where the link is blocked, run the command shown below in a terminal on this computer."))}`, "error");
+    } else if (view.state === "outdated") {
+      setPanelResult(root, "launch", `<strong>${esc(t("Bridge too old."))}</strong> ${esc(troubleshootFor({ code: "bridge_outdated" }))}`, "error");
+    } else {
+      const notDetected = `<strong>${esc(t("Bridge not detected yet."))}</strong>`;
+      const logPath = "<code>.efp/bridge/logs/bridge.log</code>";
+      setPanelResult(root, "launch", `${notDetected} ${t("If nothing happened, the protocol link is not registered: run install-bridge.cmd (Windows) or install-bridge.sh (macOS, Linux) from the unzipped folder, then try again. If it did start, the launcher writes what happened to {log} in your home folder; a bridge left running for a different Portal address is refused there by name.", { log: logPath })}`, "error");
+    }
+    await refreshPanelStatus(root, { force: false });
+    await renderToggle({ probe: false });
+  }
+
+  async function copyPanelCommand(root, button) {
+    const command = root.querySelector("[data-connector-launch-command]");
+    const text = command ? String(command.textContent || "") : "";
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      button.classList.add("is-copied");
+      window.setTimeout(() => button.classList.remove("is-copied"), 1200);
+    } catch (_error) {
+      // No clipboard here: the command is selected for the member to copy.
+      const range = document.createRange();
+      range.selectNodeContents(command);
+      const selection = window.getSelection();
+      if (selection) {
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+    }
+  }
+
   function initPanel(rootElement) {
     const root = rootElement || document.getElementById(PANEL_ROOT_ID);
     if (!root || root.dataset.connectorsBound === "1") return;
     root.dataset.connectorsBound = "1";
     const originNodes = root.querySelectorAll("[data-connector-origin]");
     originNodes.forEach((node) => { node.textContent = portalOrigin(); });
-    const launchLink = root.querySelector("[data-connector-launch-link]");
-    if (launchLink) launchLink.href = launchUrl(localBridgeConfig().preferred_port);
+    renderPanelLaunch(root, bridgeView());
     refineDownloadLink(root);
 
     root.addEventListener("click", async (event) => {
       const actionNode = event.target.closest("[data-connector-action]");
-      if (!actionNode) return;
+      if (!actionNode) {
+        const settings = event.target.closest("[data-bridge-settings-link]");
+        if (settings && settings.getAttribute("aria-disabled") === "true") event.preventDefault();
+        return;
+      }
       const action = actionNode.dataset.connectorAction;
+      // The button that was pressed turns while its action runs and keeps
+      // its size, so nothing beside it moves; a second press while it turns
+      // (the start link is an anchor, which cannot be disabled) does nothing.
+      if (actionNode.classList.contains("is-busy")) {
+        event.preventDefault();
+        return;
+      }
       if (action === "launch") {
         event.preventDefault();
-        setPanelResult(root, "launch", esc(t("Starting the bridge and its Chrome window… allow the efp-bridge link if Chrome asks.")), "");
-        const port = Number(root.querySelector('[data-connector-field="preferred_port"]')?.value) || undefined;
-        const probe = await ensureBrowserSession({ port });
-        // The markup around a sentence's words is built here and passed in as
-        // a placeholder, so each sentence stays one catalogue key.
-        const running = `<strong>${esc(t("Bridge is running"))}</strong>`;
-        if (probe.alive && probe.sessionAlive) {
-          setPanelResult(root, "launch", t("{running} on port {port} and the EFP browser window is open. Test it under Browser automation below.", { running, port: esc(probe.port) }), "success");
-        } else if (probe.alive) {
-          const error = probe.error || {};
-          const hint = troubleshootFor(error) || String(error.hint || "");
-          const failure = `${esc(error.code || "error")} ${esc(error.message || "")}`;
-          setPanelResult(root, "launch", `${t("{running} on port {port}, but its Chrome window did not open: {error}", { running, port: esc(probe.port), error: failure })}${hint ? `<br>${esc(hint)}` : ""}`, "error");
-        } else {
-          const notDetected = `<strong>${esc(t("Bridge not detected yet."))}</strong>`;
-          const logPath = "<code>.efp/bridge/logs/bridge.log</code>";
-          setPanelResult(root, "launch", `${notDetected} ${t("If nothing happened, the protocol link is not registered: run install-bridge.cmd (Windows) or install-bridge.sh (macOS, Linux) from the unzipped folder, then try again. If it did start, the launcher writes what happened to {log} in your home folder; a bridge left running for a different Portal address is refused there by name.", { log: logPath })}`, "error");
+        const restore = busy(actionNode, t("Starting…"));
+        try {
+          await runPanelLaunch(root);
+        } finally {
+          restore();
+          // The button is back with the words it had; what it should say
+          // now (Start bridge, or Connect) follows the bridge's state.
+          renderPanelLaunch(root, bridgeView());
         }
-        await refreshPanelStatus(root, { force: false });
-        await renderToggle({ probe: false });
       } else if (action === "test") {
         event.preventDefault();
-        await runPanelTest(root);
-        await renderToggle({ probe: false });
+        const restore = busy(actionNode, t("Testing…"));
+        try {
+          await runPanelTest(root);
+          await renderToggle({ probe: false });
+        } finally {
+          restore();
+        }
       } else if (action === "refresh") {
         event.preventDefault();
-        await refreshPanelStatus(root, { force: true });
+        const restore = busy(actionNode, t("Checking…"));
+        try {
+          await refreshPanelStatus(root, { force: true });
+        } finally {
+          restore();
+        }
       } else if (action === "save") {
         event.preventDefault();
-        await savePanelSettings(root);
+        const restore = busy(actionNode, t("Saving…"));
+        try {
+          await savePanelSettings(root);
+        } finally {
+          restore();
+        }
+      } else if (action === "copy-command") {
+        event.preventDefault();
+        await copyPanelCommand(root, actionNode);
       }
     });
     root.querySelectorAll("[data-connector-field]").forEach((field) => {
       field.addEventListener("change", () => {
         const saveButton = root.querySelector('[data-connector-action="save"]');
         if (saveButton) saveButton.classList.add("is-dirty");
+        // The start link and the by-hand command name the port.
+        if (field.dataset.connectorField === "preferred_port") renderPanelLaunch(root, bridgeView());
       });
     });
     const params = new URLSearchParams((window.location.hash.split("?")[1] || ""));
@@ -1474,8 +1876,19 @@
   // ---- wiring -----------------------------------------------------------------
 
   function bind() {
+    if (!client()) {
+      console.warn("[connectors] bridge_client.js is not loaded; the local bridge is unavailable on this page");
+      return;
+    }
     register(localBridgeModule);
     bindWindowPopover();
+    client().setApprovalHandler({ show: showApproval, retire: retireApproval });
+    // Whoever probes (this pill, the Connectors panel, the Mobile testing
+    // panel) and sees the bridge appear, go away, pair, or change what is
+    // switched on, the pill follows.
+    client().onChange(() => {
+      if (toggleElements()) renderToggle({ probe: false });
+    });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") onTabVisible();
     });
@@ -1483,10 +1896,20 @@
     document.addEventListener("portal:runtime-event", (browserEvent) => {
       const detail = browserEvent.detail || {};
       const type = String(detail.event?.type || "");
+      if (type === "connector.responded") {
+        handleConnectorResponded(detail);
+        return;
+      }
       if (type !== "connector.request") return;
       handleConnectorRequest(detail);
     });
     document.addEventListener("click", (event) => {
+      const decision = event.target.closest("[data-bridge-approval-decision]");
+      if (decision) {
+        event.preventDefault();
+        onApprovalClick(decision);
+        return;
+      }
       const button = event.target.closest(`#${TOGGLE_ID}`);
       if (!button) return;
       event.preventDefault();
@@ -1497,8 +1920,12 @@
       closeWindowPopover();
       resetOfflineBackoff();
       renderToggle({ probe: true });
+      remountApprovals();
     });
-    document.addEventListener("portal:history-rendered", () => { renderToggle({ probe: false }); });
+    document.addEventListener("portal:history-rendered", () => {
+      renderToggle({ probe: false });
+      remountApprovals();
+    });
     document.addEventListener("portal:connectors-changed", (browserEvent) => {
       // Our own save already refreshed; only react to changes made elsewhere.
       if (browserEvent.detail && browserEvent.detail.type) return;
@@ -1514,11 +1941,9 @@
       clientId,
       loadConnectors,
       probeLocalBridge,
-      pingBridge,
       runLocalBridge,
       stageRequestFiles,
       workspaceFileUrl,
-      launchBridge,
       ensureBrowserSession,
       windowChoice,
       setWindowChoice,

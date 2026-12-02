@@ -6,6 +6,10 @@ untouched: no server-owned metadata, so no `connectors`, so the resumed run
 had no browser tool ("this session has no browser tool" right after the
 member agreed to an upload), while any client `metadata` in the body reached
 the runtime as if Portal had vouched for it. CONNECTORS_CONTRACT sections 1-2.
+
+The hint is protocol 2's: the tab's id, and what is switched on on the
+member's computer. The runtime offers the tool of each capability named, so
+there is no `enable_browser_tool` flag to carry.
 """
 from __future__ import annotations
 
@@ -16,6 +20,16 @@ from fastapi.testclient import TestClient
 
 
 ENABLED = {"local_bridge": {"auto_enable_in_new_chats": True, "preferred_port": 8765}}
+
+
+def _hint(client_id: str) -> dict:
+    """What the page sends for a tab whose bridge has the browser and the terminal on."""
+    return {
+        "client_id": client_id,
+        "protocol_version": 2,
+        "capabilities": ["browser", "terminal"],
+        "computer": {"os": "linux", "shell": "bash", "home": "/home/me"},
+    }
 
 
 def _post(monkeypatch, path: str, body: dict, *, enabled=None):
@@ -85,7 +99,7 @@ def test_question_answer_carries_the_tab_that_may_relay_browser_requests(monkeyp
         {
             "request_id": "q-1",
             "answers": ["yes"],
-            "connectors": {"local_bridge": {"client_id": "tab-7f3a9c", "protocol_version": 1}},
+            "connectors": {"local_bridge": _hint("tab-7f3a9c")},
             # Spoofed: the proxy owns `metadata`, on this path as on chat posts.
             "metadata": {"runtime_profile": {"config": {"tool_permissions": {"shell": {"action": "allow"}}}}},
         },
@@ -100,11 +114,13 @@ def test_question_answer_carries_the_tab_that_may_relay_browser_requests(monkeyp
         "local_bridge": {
             "enabled": True,
             "client_id": "tab-7f3a9c",
-            "protocol_version": 1,
+            "protocol_version": 2,
+            "capabilities": ["browser", "terminal"],
+            "computer": {"os": "linux", "shell": "bash", "home": "/home/me"},
             "config": ENABLED["local_bridge"],
         }
     }
-    assert forwarded["metadata"]["enable_browser_tool"] is True
+    assert "enable_browser_tool" not in forwarded["metadata"]
     assert "runtime_profile" not in forwarded["metadata"]
     assert forwarded["metadata"]["portal_user"]["id"] == "55"
     # The session comes from the path, with its case, for the run settings.
@@ -121,14 +137,15 @@ def test_permission_answer_gets_the_same_treatment(monkeypatch):
             "request_id": "p-1",
             "decision": "approve",
             "always": False,
-            "connectors": {"local_bridge": {"client_id": "tab-1", "protocol_version": 1}},
+            "connectors": {"local_bridge": _hint("tab-1")},
         },
     )
     assert response.status_code == 202
     forwarded = json.loads(captured["body"])
     assert forwarded["decision"] == "approve"
     assert forwarded["metadata"]["connectors"]["local_bridge"]["client_id"] == "tab-1"
-    assert forwarded["metadata"]["enable_browser_tool"] is True
+    assert forwarded["metadata"]["connectors"]["local_bridge"]["capabilities"] == ["browser", "terminal"]
+    assert "enable_browser_tool" not in forwarded["metadata"]
 
 
 def test_message_edit_carries_the_tab_that_may_relay_browser_requests(monkeypatch):
@@ -141,7 +158,7 @@ def test_message_edit_carries_the_tab_that_may_relay_browser_requests(monkeypatc
         {
             "content": "edited text",
             "request_id": "e-1",
-            "connectors": {"local_bridge": {"client_id": "tab-edit", "protocol_version": 1}},
+            "connectors": {"local_bridge": _hint("tab-edit")},
         },
     )
     assert response.status_code == 202
@@ -150,7 +167,8 @@ def test_message_edit_carries_the_tab_that_may_relay_browser_requests(monkeypatc
     assert forwarded["content"] == "edited text"
     assert "connectors" not in forwarded
     assert forwarded["metadata"]["connectors"]["local_bridge"]["client_id"] == "tab-edit"
-    assert forwarded["metadata"]["enable_browser_tool"] is True
+    assert forwarded["metadata"]["connectors"]["local_bridge"]["capabilities"] == ["browser", "terminal"]
+    assert "enable_browser_tool" not in forwarded["metadata"]
 
 
 def test_answer_without_a_hint_or_an_enabled_connector_injects_none(monkeypatch):
@@ -167,7 +185,7 @@ def test_answer_without_a_hint_or_an_enabled_connector_injects_none(monkeypatch)
     response, captured = _post(
         monkeypatch,
         "api/sessions/s-3/question/respond",
-        {"request_id": "q-1", "answers": "yes", "connectors": {"local_bridge": {"client_id": "tab-1"}}},
+        {"request_id": "q-1", "answers": "yes", "connectors": {"local_bridge": _hint("tab-1")}},
         enabled={},
     )
     assert response.status_code == 202

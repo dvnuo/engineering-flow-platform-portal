@@ -755,6 +755,7 @@ def test_a_failure_the_runtime_could_not_confirm_is_remembered():
 
 BRIDGE_HARNESS = """
 const state = { handled: new Set() };
+const inFlight = new Map();
 const modules = new Map();
 const executed = [];
 const fetched = [];
@@ -827,6 +828,48 @@ def test_a_replayed_browser_request_runs_only_while_the_runtime_still_waits_for_
     assert result["askedForLive"] is False
     assert result["secondCopyFetched"] == 0
     assert result["pendingUrl"] == "/a/agent-A/api/sessions/s1/connectors/pending"
+
+
+def test_a_request_the_runtime_gave_up_on_stops_its_command_on_the_bridge():
+    # The member stopped the run, or the tool ran out of time, while the
+    # command is still on the bridge (running, or waiting on a confirmation
+    # card): nobody will read its answer, so the page stops it. An answer the
+    # runtime did read, and a bridge error it was handed, stop nothing.
+    result = _run_node(
+        BRIDGE_HARNESS
+        + textwrap.dedent(
+            """
+            const stopped = [];
+            function client() { return { stopJob: async (id) => { stopped.push(id); return { ok: true }; } }; }
+            """
+        )
+        + _functions("eventData", "trackJob", "abandonRequest", "handleConnectorResponded", path=BRIDGE)
+        + textwrap.dedent(
+            """
+            (async () => {
+              inFlight.set("cr_1", new Map());
+              trackJob("cr_1", { id: "j_waiting", state: "waiting_approval" });
+              trackJob("cr_1", { id: "j_done", state: "running" });
+              trackJob("cr_1", { id: "j_done", state: "done" });
+              trackJob("cr_gone", { id: "j_x", state: "running" });
+              const responded = (id, ok, code) => ({
+                agentId: "agent-A",
+                event: { type: "connector.responded", data: { connector_request_id: id, ok, error_code: code } },
+              });
+              handleConnectorResponded(responded("cr_1", true, ""));
+              handleConnectorResponded(responded("cr_1", false, "session_busy"));
+              const beforeGivingUp = stopped.slice();
+              handleConnectorResponded(responded("cr_gone", false, "connector_cancelled"));
+              handleConnectorResponded(responded("cr_1", false, "connector_timeout"));
+              await Promise.resolve();
+              console.log(JSON.stringify({ beforeGivingUp, stopped }));
+            })().catch((error) => { console.error(error); process.exit(1); });
+            """
+        )
+    )
+
+    assert result["beforeGivingUp"] == []
+    assert result["stopped"] == ["j_waiting"]
 
 
 def test_journal_catch_up_is_flagged_as_replayed_before_listeners_see_it():

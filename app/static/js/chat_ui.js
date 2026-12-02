@@ -4644,6 +4644,59 @@ function connectorRequestDetail(action, data) {
   return "";
 }
 
+// Which capability of the local bridge a connector row is about: from the
+// bridge command the request carries ("browser.page.click", "files.read",
+// "terminal.run", or a job command, which follows a terminal job), else from
+// the tool that asked (the response event names only that).
+function connectorCapability(action, data) {
+  const command = String(action || "");
+  if (command.startsWith("browser.")) return "browser";
+  if (command.startsWith("files.")) return "files";
+  if (command.startsWith("terminal.") || command.startsWith("job.")) return "terminal";
+  const tool = String((data && data.tool_name) || "");
+  if (tool === "local_files") return "files";
+  if (tool === "local_terminal") return "terminal";
+  return "browser";
+}
+
+const CONNECTOR_ROW_TEXT_MAX = 120;
+const CONNECTOR_JOB_ACTIONS = { wait: "status", get: "status", stop: "stop", list: "list" };
+
+// A connector row's title, named for the capability: "Browser: page.snapshot",
+// "Files: read <path>", "Terminal: <command line>". What a page, a file or a
+// command printed is never part of it.
+function connectorRowView(action, data) {
+  const capability = connectorCapability(action, data);
+  const command = String(action || "");
+  const params = (data.connector_request && data.connector_request.params)
+    || (data.arguments && data.arguments.params)
+    || {};
+  const clip = (value) => {
+    const text = String(value == null ? "" : value).replace(/\s+/g, " ").trim();
+    return text.length > CONNECTOR_ROW_TEXT_MAX ? `${text.slice(0, CONNECTOR_ROW_TEXT_MAX - 1)}\u2026` : text;
+  };
+  if (capability === "files") {
+    const name = command.replace(/^files\./, "") || t("request");
+    const files = Array.isArray(params.files) ? params.files : [];
+    const where = params.path || params.dir || params.to || "";
+    const parts = [name];
+    if (files.length) parts.push(`(${tn(files.length, "{n} file", "{n} files")})`);
+    if (where) parts.push(clip(where));
+    return { capability, icon: "folder", title: `${t("Files")}: ${parts.join(" ")}`, waiting: t("waiting for your computer") };
+  }
+  if (capability === "terminal") {
+    let what;
+    if (command.startsWith("job.")) what = CONNECTOR_JOB_ACTIONS[command.slice(4)] || command.slice(4);
+    else {
+      const name = command.replace(/^terminal\./, "");
+      what = (name === "run" || !name) && params.command ? clip(params.command) : (CONNECTOR_JOB_ACTIONS[name] || name || t("request"));
+    }
+    return { capability, icon: "terminal", title: `${t("Terminal")}: ${what}`, waiting: t("waiting for your computer") };
+  }
+  const name = command.replace(/^browser\./, "");
+  return { capability, icon: "globe", title: `${t("Browser")}: ${name || t("request")}${connectorRequestDetail(name, data)}`, waiting: t("waiting for your browser") };
+}
+
 function reduceAgentTimelineGenericEvent(timeline, event, type) {
   const data = getAgentTimelineEventData(event);
   const itemId = `${type}:${getAgentTimelineEventKey(event, timeline)}`;
@@ -4672,9 +4725,13 @@ function reduceAgentTimelineGenericEvent(timeline, event, type) {
       || (data.connector_request && (data.connector_request.id || data.connector_request.request_id))
       || "";
     if (connectorRequestId) {
-      const action = data.action || (data.connector_request && data.connector_request.action) || "";
-      const label = data.connector_type === "local_bridge" ? t("Browser") : (data.connector_type || t("Connector"));
-      const title = `${label}: ${action || t("request")}${connectorRequestDetail(action, data)}`;
+      // The request names the bridge command; the response may name only the
+      // tool's own action, so the request's wording is kept when it has one.
+      const action = (data.connector_request && data.connector_request.action) || data.action || "";
+      const row = data.connector_type && data.connector_type !== "local_bridge"
+        ? { icon: "globe", title: `${data.connector_type}: ${action || t("request")}`, waiting: t("waiting for your browser") }
+        : connectorRowView(action, data);
+      const title = row.title;
       const pendingId = `connector:${connectorRequestId}`;
       const responded = type === "connector.responded";
       const ok = data.ok !== false;
@@ -4682,16 +4739,15 @@ function reduceAgentTimelineGenericEvent(timeline, event, type) {
         kind: "tool",
         status: responded ? (ok ? "completed" : "failed") : "pending",
         title,
-        icon: "globe",
+        icon: row.icon,
         createdAt: event.created_at,
       }, {
         kind: "tool",
         status: responded ? (ok ? "completed" : "failed") : "pending",
-        title,
+        ...(responded ? {} : { title, icon: row.icon }),
         summary: responded
           ? truncateAgentTimelineText(ok ? t("done in {ms} ms", { ms: data.duration_ms || 0 }) : (data.error_code || t("failed")))
-          : t("waiting for your browser"),
-        icon: "globe",
+          : row.waiting,
       });
       return true;
     }
