@@ -598,6 +598,15 @@ def test_the_local_bridge_is_a_switch_in_the_same_list_and_the_host_is_told(worl
     assert host_spec(world.db, app)["local_bridge"] is True
     monkeypatch.setattr(get_settings(), "connectors_enabled", False)
     assert host_spec(world.db, app)["local_bridge"] is False and desired_app(world.db, app)["local_bridge"] is False
+    # Such a Portal shows no switch for it and takes none from a request that
+    # does not come from its page; a switch that is on is kept, and can be turned off.
+    world.host.calls.clear()
+    world.service.update(app, owner, connectors_enabled=["local_bridge", "jira"])
+    world.service.update(app, owner, connectors_enabled=["jira"])
+    assert world.host.calls == []  # nothing that was in force changed
+    with pytest.raises(AppValidationError) as refused:
+        world.service.update(app, owner, connectors_enabled=["jira", "local_bridge"])
+    assert refused.value.code == "local_bridge_not_offered" and app.connectors_enabled == ["jira"]
     monkeypatch.setattr(get_settings(), "connectors_enabled", True)
 
     # A new owner starts with everything off, the bridge included.

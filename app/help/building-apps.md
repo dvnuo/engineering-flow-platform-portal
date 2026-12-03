@@ -222,6 +222,12 @@ plugged into somebody's laptop, or runs a tool that is installed there.
   that.
 - The switch decides whether the app may ask at all, and takes effect
   without a restart. It costs nothing and counts against no limit.
+- Turning it off stops the app's pages from asking, and from using a
+  computer where they were allowed before. It does not reach into
+  anybody's computer: what a person allowed stays in their bridge until
+  they remove it in the bridge's settings. Every app is served from the
+  same address, so the switch and the person's answer are an agreement
+  between the apps your organisation runs, not a wall between them.
 - It is the same whichever connectors the app uses, and it is not on the
   permission page of an app that uses **Each person's own**: the question is
   the app's, and the answer is kept on that person's computer, where they
