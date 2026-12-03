@@ -24,6 +24,7 @@ from _apps_helpers import (
     remove_from_allowlist,
     reset_apps_state,
 )
+from app.config import get_settings
 from app.db import get_db
 from app.deps import get_current_user
 from app.models import App, AppAuditEvent, AppRelease, AppVisit
@@ -460,6 +461,33 @@ def test_update_changes_what_was_sent_and_writes_it_down(harness):
     assert harness.row(app_id).name == "Mind maps" and harness.row(app_id).visibility == "public"
 
 
+def test_the_local_bridge_is_turned_on_and_off_like_a_connector_and_never_made_writable(harness):
+    app_id = harness.create()["app"]["id"]
+    owner = harness.as_user("owner")
+
+    on = owner.patch(f"/api/apps/{app_id}", json={"connectors_enabled": ["jira", "local_bridge"], "connectors_write": ["jira"]})
+    assert on.status_code == 200, on.text
+    assert on.json()["manage"]["connectors_enabled"] == ["jira", "local_bridge"]
+    assert on.json()["manage"]["connectors_write"] == ["jira"]
+    assert harness.row(app_id).connectors_enabled == ["jira", "local_bridge"]
+    assert harness.actions(app_id)[-1] == "app.updated"
+
+    refused = owner.patch(f"/api/apps/{app_id}", json={"connectors_write": ["jira", "local_bridge"]})
+    assert refused.status_code == 422 and refused.json()["code"] == "connector_not_writable"
+    assert "local_bridge" in refused.json()["detail"]
+    assert harness.row(app_id).connectors_write == ["jira"]
+
+    # The page sends the list whole: both capabilities sit in it side by side.
+    owner.patch(f"/api/apps/{app_id}", json={"connectors_enabled": ["local_bridge", "image_analysis"]})
+    assert (harness.row(app_id).connectors_enabled, harness.row(app_id).connectors_write) == (["local_bridge", "image_analysis"], [])
+    off = owner.patch(f"/api/apps/{app_id}", json={"connectors_enabled": ["image_analysis"]})
+    assert off.json()["manage"]["connectors_enabled"] == ["image_analysis"]
+
+    # Only who manages the app turns it on.
+    assert harness.as_user("mate").patch(f"/api/apps/{app_id}", json={"connectors_enabled": ["local_bridge"]}).status_code in (403, 404)
+    assert harness.row(app_id).connectors_enabled == ["image_analysis"]
+
+
 def test_image_analysis_is_turned_on_and_off_like_a_connector_and_never_made_writable(harness):
     app_id = harness.create()["app"]["id"]
     owner = harness.as_user("owner")
@@ -846,7 +874,7 @@ def test_events_list_names_who_did_what(harness):
 # --- settings, inspection ---------------------------------------------------------------------------
 
 
-def test_settings(harness):
+def test_settings(harness, monkeypatch):
     body = harness.as_user("mate").get("/api/apps/settings").json()
     assert body["public_base_url"] == "https://app.example.com"
     assert body["anyone_enabled"] is False and body["visibilities"] == ["private", "public", "platform"]
@@ -855,7 +883,11 @@ def test_settings(harness):
     # Those of them an app may only read: the page offers no write switch for one.
     assert body["read_only_connector_types"] == ["heet"]
     # What an owner may turn on besides the connectors: no address, no write switch.
-    assert body["capability_types"] == ["image_analysis"]
+    assert body["capability_types"] == ["image_analysis", "local_bridge"]
+    # The Local bridge is one of the Portal's local connectors: not offered for apps where those are turned off.
+    monkeypatch.setattr(get_settings(), "connectors_enabled", False)
+    assert harness.as_user("mate").get("/api/apps/settings").json()["capability_types"] == ["image_analysis"]
+    monkeypatch.setattr(get_settings(), "connectors_enabled", True)
     assert body["app_types"] == ["fastapi", "flask", "streamlit", "gradio", "command", "static"]
     assert "login" in body["reserved_slugs"] and "_efp" in body["reserved_slugs"]
     assert body["default_daily_credits"] == 50.0 and body["default_daily_tokens"] == 2000000

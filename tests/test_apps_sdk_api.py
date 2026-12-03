@@ -465,8 +465,9 @@ def test_app_describes_the_app_and_what_it_may_use(sdk):
         # Not turned on for this app: the limits are told all the same (section 9.1).
         "image_analysis": {"enabled": False, "model": None, "max_images": 4, "max_image_bytes": 5242880, "max_total_bytes": 20971520},
         "budget": {"daily_credits": 50.0, "used_credits": 1.2, "daily_tokens": 2000000, "used_tokens": 3400},
+        "local_bridge": {"enabled": False},
     }
-    assert list(body) == ["id", "slug", "name", "url", "owner", "connectors_from", "llm", "connectors", "image_analysis", "budget"]
+    assert list(body) == ["id", "slug", "name", "url", "owner", "connectors_from", "llm", "connectors", "image_analysis", "budget", "local_bridge"]
     assert "gpt-6-sol" in models and not [model for model in models if "auto" in model]
     # Nothing an app must not see.
     assert sdk.token not in response.text and GITHUB_TOKEN not in response.text and CONNECTOR_TOKEN not in response.text
@@ -497,6 +498,25 @@ def test_app_reads_the_owners_own_settings_row(sdk, monkeypatch):
     # No Copilot authorization in it yet: a completion says so.
     response = sdk.complete()
     assert response.status_code == 424 and error_of(response)["code"] == "provider_auth_failed"
+
+
+def test_app_says_whether_its_pages_may_use_the_visitors_computer(sdk, monkeypatch):
+    assert sdk.get("/app").json()["local_bridge"] == {"enabled": False}
+    sdk.change(connectors_enabled=["jira", "local_bridge"])
+    body = sdk.get("/app").json()
+    assert body["local_bridge"] == {"enabled": True}
+    # A switch, not a system the app calls: it is not among the connectors and has no route.
+    assert body["connectors"] == [{"type": "jira", "write": False}]
+    refused = sdk.post("/connectors/local_bridge/request", {"method": "GET", "path": "/"})
+    assert refused.status_code == 400 and refused.json()["error"]["code"] == "invalid_request"
+    assert sdk.executions() == []
+    # Off for every app where the Portal does not offer its local connectors.
+    monkeypatch.setattr(get_settings(), "connectors_enabled", False)
+    assert sdk.get("/app").json()["local_bridge"] == {"enabled": False}
+    monkeypatch.setattr(get_settings(), "connectors_enabled", True)
+    assert sdk.get("/app").json()["local_bridge"] == {"enabled": True}
+    sdk.change(connectors_enabled=["jira"])
+    assert sdk.get("/app").json()["local_bridge"] == {"enabled": False}
 
 
 # --- 9.2 POST /llm/complete --------------------------------------------------------------------

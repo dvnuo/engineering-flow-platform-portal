@@ -1650,17 +1650,27 @@
   const HEET = "heet";
   const READ_ONLY_CONNECTORS = [HEET];
   // What an owner may turn on besides those connectors. It is kept in the
-  // same list (connectors_enabled), but it is not a system the app calls:
-  // the Portal does it for the app with one of the owner's connectors, so
+  // same list (connectors_enabled), but it is not a system the app calls, so
   // there is nothing to write to and no "May write" beside it
   // (app/services/apps/names.py: APP_CAPABILITY_TYPES).
   const IMAGE_ANALYSIS = "image_analysis";
+  // The app's pages use the computer of whoever has them open, through EFP
+  // Bridge there. It runs on nobody's Portal settings: the same words
+  // whoever's connectors the app uses, and no question on the Portal's
+  // permission page (the app's own page asks, once).
+  const LOCAL_BRIDGE = "local_bridge";
+  const LOCAL_BRIDGE_DETAIL = N_("The app's pages use the computer of the person who has them open, through EFP Bridge there: commands, files in the app's own folder, a browser window. Each person is asked once, on the app's page.");
   const CAPABILITIES = {
     image_analysis: {
       name: N_("Image analysis"),
       detail: N_("The app reads images with the owner's Image analysis connector, and each call counts against the app's daily limit."),
       // On an app that uses each visitor's own connectors.
       visitorDetail: N_("The app reads images with each person's own Image analysis connector, and each call counts against that person's daily limit in the app."),
+    },
+    local_bridge: {
+      name: N_("Local bridge"),
+      detail: LOCAL_BRIDGE_DETAIL,
+      visitorDetail: LOCAL_BRIDGE_DETAIL,
     },
   };
 
@@ -3737,7 +3747,12 @@
         // app reads: it is warned about in its own words.
         if (type === IMAGE_ANALYSIS) question.message = imageAnalysisWarning();
         if (type === HEET) question.message = heetWarning();
-        if (each) {
+        // The Local bridge runs on nobody's settings: one question, whoever's
+        // connectors the app uses, and nobody is asked again by the Portal.
+        if (type === LOCAL_BRIDGE) {
+          question.title = t("Let {name} use people's computers?", { name: app.name });
+          question.message = t("Everyone who opens the app is asked once, on the app's page, whether it may use their computer. After that its pages run commands there as that person, without asking each time. Turn it on only for an app whose code you trust with that.");
+        } else if (each) {
           question.message = type === IMAGE_ANALYSIS
             ? t("Images people give the app are then read with their own Image analysis connector. Everyone is asked again before the app may use it.")
             : t("The app then reads {connector} with each person's own connector and sees what their account may see. Everyone is asked again before the app may use it.", { connector: connectorName(type) });

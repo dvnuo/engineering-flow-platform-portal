@@ -14,6 +14,7 @@ from typing import Any, Optional
 from app.models.app import App, AppRelease
 from app.models.user import User
 from app.services.apps.access import app_enabled, effective_visibility
+from app.services.apps import settings as apps_settings
 from app.services.apps.names import APP_TOKEN_ENV, DISABLED_OWNER_INACTIVE
 
 OWNER_INACTIVE_TEXT = "The owner of this app no longer has access to the Portal."
@@ -47,6 +48,9 @@ def host_spec(db: Any, app: App) -> dict[str, Any]:
         "visitor_key": app.visitor_key,
         "env": app_env(app),
         "limits": {"memory_mb": None, "data_mb": None},
+        # Whether the app's pages may use the visitor's own computer: the
+        # gateway answers it to them (section 6.7).
+        "local_bridge": apps_settings.local_bridge_on(app.connectors_enabled),
     }
 
 

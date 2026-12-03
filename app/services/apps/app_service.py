@@ -54,6 +54,7 @@ from app.services.apps.manifest import DESCRIPTION_MAX_LENGTH, NAME_MAX_LENGTH, 
 from app.services.apps.names import (
     APP_CAPABILITY_TYPES,
     APP_CONNECTOR_TYPES,
+    APP_LOCAL_BRIDGE,
     APP_READ_ONLY_CONNECTOR_TYPES,
     APP_ENABLED_TYPES,
     APP_VISIBILITIES,
@@ -74,6 +75,7 @@ from app.services.apps.names import (
     VISIBILITY_ANYONE,
     check_slug,
     generated_slug,
+    has_capability,
     is_valid_slug,
     slug_taken_error,
     slugify,
@@ -502,6 +504,15 @@ class AppService:
         enabled_connectors = list(app.connectors_enabled or [])
         if connectors_enabled is not UNSET:
             enabled_connectors = check_connector_types(connectors_enabled)
+            # A Portal that does not offer its local connectors shows no
+            # Local bridge switch, and takes none from a request that does
+            # not come from that page either. Turning it off always works.
+            if (
+                has_capability(enabled_connectors, APP_LOCAL_BRIDGE)
+                and not has_capability(app.connectors_enabled, APP_LOCAL_BRIDGE)
+                and not apps_settings.local_bridge_offered()
+            ):
+                raise AppValidationError(N_("The Local bridge is not offered on this Portal."), code="local_bridge_not_offered")
         write_connectors = list(app.connectors_write or [])
         if connectors_write is not UNSET:
             write_connectors = check_connector_types(connectors_write, writable=True)
@@ -536,6 +547,7 @@ class AppService:
         changed: list[str] = []
         events: list[tuple[str, dict]] = []
         spec_changed = False
+        enabled_before = list(app.connectors_enabled or [])
         for field_name in (
             "name",
             "description",
@@ -564,6 +576,11 @@ class AppService:
         # a grant the visitor no longer has or one they have not been given).
         asks = {"llm_enabled", "connectors_enabled", "connectors_write"}
         if "connectors_from" in changed or (app.connectors_from == CONNECTORS_FROM_VISITOR and asks & set(changed)):
+            spec_changed = True
+        # The Local bridge came into force or went out of it: the host's
+        # gateway is the one that tells the app's pages. What the host is told
+        # is what is in force (host_spec), so that is what is compared.
+        if apps_settings.local_bridge_on(enabled_before) != apps_settings.local_bridge_on(app.connectors_enabled):
             spec_changed = True
         if "visibility" in new and new["visibility"] != app.visibility:
             previous = app.visibility

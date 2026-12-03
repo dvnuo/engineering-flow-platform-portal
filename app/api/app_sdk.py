@@ -620,6 +620,9 @@ def get_app_info(call: SdkCall = Depends(authenticate), db: Session = Depends(ge
         "connectors": [{"type": item["type"], "write": item["write"]} for item in _enabled_connectors(app, config)],
         "image_analysis": _image_analysis_info(app, config),
         "budget": app_budget.snapshot(db, app, billed_user_id=call.subject.budget_user_id),
+        # Whether the app's pages may use the visitor's own computer (section 6.7). The
+        # pages ask the gateway; this is for the app's server, to say so or to hide a feature.
+        "local_bridge": {"enabled": apps_settings.local_bridge_on(app.connectors_enabled)},
     }
 
 

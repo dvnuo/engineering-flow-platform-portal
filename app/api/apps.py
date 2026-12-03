@@ -87,6 +87,7 @@ from app.services.apps.host_spec import current_sha
 from app.services.apps.host_state import host_state
 from app.services.apps.names import (
     APP_CAPABILITY_TYPES,
+    APP_LOCAL_BRIDGE,
     APP_CONNECTOR_TYPES,
     APP_CONNECTORS_FROM,
     APP_READ_ONLY_CONNECTOR_TYPES,
@@ -390,7 +391,8 @@ def get_apps_settings(user=Depends(get_current_user), db: Session = Depends(get_
         default_daily_tokens=apps_settings.default_daily_tokens(),
         connector_types=list(APP_CONNECTOR_TYPES),
         read_only_connector_types=list(APP_READ_ONLY_CONNECTOR_TYPES),
-        capability_types=list(APP_CAPABILITY_TYPES),
+        # The Local bridge is offered for apps only where this Portal offers its local connectors.
+        capability_types=[item for item in APP_CAPABILITY_TYPES if item != APP_LOCAL_BRIDGE or apps_settings.local_bridge_offered()],
         connectors_from=list(APP_CONNECTORS_FROM),
         visibilities=[item for item in APP_VISIBILITIES if item != "anyone" or apps_settings.anyone_enabled()],
         app_types=list(APP_TYPES),

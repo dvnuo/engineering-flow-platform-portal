@@ -282,6 +282,24 @@ def test_who_has_to_be_asked(h):
     assert app_consent.needs_consent(h.db, app, h.other) is False
 
 
+def test_the_local_bridge_is_not_something_a_member_allows_in_the_portal(h):
+    """It uses nothing of a member's settings: the app's own page asks, and the answer stays on their computer."""
+    app = h.reload()
+    h.allow(h.mate)
+    asked = app_consent.required_scope(app)
+    kinds = [item["kind"] for item in app_consent.asked_items(h.db, app, h.other)]
+
+    h.service.update(app, h.owner, connectors_enabled=list(app.connectors_enabled) + ["local_bridge"])
+    assert app_consent.required_scope(app) == asked and "local_bridge" not in asked["uses"]
+    assert app_consent.needs_consent(h.db, app, h.mate) is False, "what they agreed to still covers the app"
+    assert [item["kind"] for item in app_consent.asked_items(h.db, app, h.other)] == kinds
+
+    # With nothing else on, the app asks for nothing in the Portal at all.
+    h.service.update(app, h.owner, connectors_enabled=["local_bridge"], llm_enabled=False)
+    assert app_consent.asks_for_anything(app_consent.required_scope(app)) is False
+    assert app_consent.needs_consent(h.db, app, h.other) is False
+
+
 def test_a_permission_can_be_taken_back(h):
     h.allow(h.mate)
     assert app_consent.withdraw(h.db, h.app.id, h.mate.id) is True

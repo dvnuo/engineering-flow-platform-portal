@@ -66,6 +66,15 @@ The owner chooses one of four audiences:
   one of the connectors it needs, the app tells you, and the permission page
   links to where you set it up. To take the permission back, open **Apps**,
   choose **Details** on the app's card, then **Take it back**.
+- Some apps work with **your own computer**: they run a command there, read
+  a file, or open a browser window, for instance to take a screenshot of a
+  phone plugged into it. Such an app asks you on its own page, the first
+  time it needs to: a dialog names the app and what it would do, and
+  **Allow** starts EFP Bridge, a small program on your computer, and lets
+  the app in. If EFP Bridge is not installed, the dialog says how to get it.
+  You are asked once; after that the app's commands run as you without a
+  question each. To take it back, open the settings of EFP Bridge on your
+  computer and remove the app from its list.
 - An app is a colleague's code, not the platform's. Its card names the owner:
   that is who to ask when it misbehaves. What you type into an app goes to
   that app.
