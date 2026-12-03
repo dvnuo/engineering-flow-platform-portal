@@ -36,6 +36,7 @@ from app.services.apps.names import (
     APP_ENABLED_TYPES,
     APP_IMAGE_ANALYSIS,
     APP_READ_ONLY_CONNECTOR_TYPES,
+    APP_SETTINGS_FREE_TYPES,
     CONNECTORS_FROM_VISITOR,
     connectors_from,
 )
@@ -82,8 +83,16 @@ def settings_url(kind: str) -> Optional[str]:
 
 
 def required_scope(app: Any) -> dict[str, Any]:
-    """What the owner turned on for the app: ``{"llm": bool, "uses": [...], "write": [...]}``, each list sorted."""
-    enabled = [item for item in (getattr(app, "connectors_enabled", None) or []) if item in APP_ENABLED_TYPES]
+    """What the owner turned on for the app that runs on somebody's settings: ``{"llm": bool, "uses": [...], "write": [...]}``, each list sorted.
+
+    The Local bridge is not in it: it uses nothing of a member's settings in
+    the Portal, and the member is asked about it on the app's own page.
+    """
+    enabled = [
+        item
+        for item in (getattr(app, "connectors_enabled", None) or [])
+        if item in APP_ENABLED_TYPES and item not in APP_SETTINGS_FREE_TYPES
+    ]
     write = [
         item
         for item in (getattr(app, "connectors_write", None) or [])

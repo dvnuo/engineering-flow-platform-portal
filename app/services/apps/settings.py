@@ -16,6 +16,18 @@ def anyone_enabled() -> bool:
     return bool(getattr(get_settings(), "apps_anyone_enabled", False))
 
 
+def local_bridge_offered() -> bool:
+    """Whether apps may use the Local bridge at all: only where this Portal offers its local connectors (CONNECTORS_ENABLED)."""
+    return bool(get_settings().connectors_enabled)
+
+
+def local_bridge_on(enabled: object) -> bool:
+    """Whether the Local bridge is in force for an app with this list of what its owner turned on."""
+    from app.services.apps.names import APP_LOCAL_BRIDGE, has_capability
+
+    return local_bridge_offered() and has_capability(enabled, APP_LOCAL_BRIDGE)
+
+
 def public_base_url() -> str:
     """The app host as browsers reach it, without a trailing slash; empty when unset."""
     return str(getattr(get_settings(), "apps_public_base_url", "") or "").strip().rstrip("/")

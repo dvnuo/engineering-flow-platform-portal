@@ -37,10 +37,10 @@ RELEASE_ACTIVE_STATUSES = (RELEASE_QUEUED, RELEASE_RUNNING)
 # - the proxied connectors (docs/CONTRACTS.md, section 9.3): the app sends
 #   HTTP requests to the owner's connector through the SDK API, read-only
 #   unless the owner also allows writing (``apps.connectors_write``);
-# - the capabilities: something the Portal does for the app with one of the
-#   owner's connectors. There is no address an app could call and nothing to
-#   write to, so a capability is never listed among an app's connectors, is
-#   never proxied and never has a write flag.
+# - the capabilities: something done for the app that is no system it sends
+#   requests to. There is no address an app could call and nothing to write
+#   to, so a capability is never listed among an app's connectors, is never
+#   proxied and never has a write flag.
 APP_CONNECTOR_TYPES = ("jira", "confluence", "github", "jenkins", "nexus", "splunk", "heet")
 # The proxied connectors an app may only ever read: HEET, which nothing in the
 # platform writes to (its CLI sends GET alone). Such a connector is never in
@@ -50,7 +50,18 @@ APP_READ_ONLY_CONNECTOR_TYPES = ("heet",)
 # Image analysis (section 9.4): questions about images, answered by the model
 # of the owner's Image analysis connector.
 APP_IMAGE_ANALYSIS = "image_analysis"
-APP_CAPABILITY_TYPES = (APP_IMAGE_ANALYSIS,)
+# Local bridge (section 6.7): the app's pages use the computer of the person
+# who has them open, through EFP Bridge on that computer. Nothing of it
+# passes through the Portal: the Portal keeps the owner's switch and tells
+# the app host, whose gateway tells the app's pages.
+APP_LOCAL_BRIDGE = "local_bridge"
+APP_CAPABILITY_TYPES = (APP_IMAGE_ANALYSIS, APP_LOCAL_BRIDGE)
+# The capabilities that use nothing of anybody's Portal settings: no model
+# provider, no connector, no account. A visitor is not asked for them on the
+# Portal's permission page (app/services/apps/consent.py); the Local bridge
+# asks on the app's own page, and its answer is kept on the visitor's
+# computer.
+APP_SETTINGS_FREE_TYPES = (APP_LOCAL_BRIDGE,)
 APP_ENABLED_TYPES = APP_CONNECTOR_TYPES + APP_CAPABILITY_TYPES
 
 

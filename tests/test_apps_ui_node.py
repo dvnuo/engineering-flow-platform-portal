@@ -1088,9 +1088,124 @@ def test_image_analysis_is_one_more_switch_beside_the_connectors_without_a_write
         '<span class="toggle-slider"></span></label>'
         "</div>"
     )
-    assert out["switches"] == ['data-app-connector="jira"', 'data-app-connector="github"', 'data-app-connector="jenkins"', 'data-app-connector="image_analysis"']
+    assert out["switches"] == [
+        'data-app-connector="jira"', 'data-app-connector="github"', 'data-app-connector="jenkins"',
+        'data-app-connector="image_analysis"', 'data-app-connector="local_bridge"',
+    ]
     assert out["writeBoxes"] == ['data-app-connector-write="jira"', 'data-app-connector-write="github"', 'data-app-connector-write="jenkins"']
     assert out["underConnectors"] is True
+
+
+LOCAL_BRIDGE_DETAIL = (
+    "The app&#39;s pages use the computer of the person who has them open, through EFP Bridge there: "
+    "commands, files in the app&#39;s own folder, a browser window. Each person is asked once, on the app&#39;s page."
+)
+LOCAL_BRIDGE_QUESTION = {
+    "title": "Let App A use people's computers?",
+    "message": (
+        "Everyone who opens the app is asked once, on the app's page, whether it may use their computer. "
+        "After that its pages run commands there as that person, without asking each time. "
+        "Turn it on only for an app whose code you trust with that."
+    ),
+    "confirm": "Turn on",
+    "busy": "Saving" + chr(0x2026),
+}
+
+
+def test_the_local_bridge_is_one_more_switch_in_the_same_list_whoevers_connectors_the_app_uses():
+    out = _page(
+        r"""
+  world.apps.B = { connectors_from: "visitor", manage: { connectors_enabled: ["github", "local_bridge"], connectors_from: "visitor" } };
+  const box = new FakeNode("detail");
+  CAPABILITIES_DRAWN
+  const row = (html) => {
+    const at = html.indexOf('data-app-connector="local_bridge"');
+    if (at < 0) return null;
+    const start = html.lastIndexOf('<div class="portal-app-switch-row">', at);
+    return html.slice(start, html.indexOf("</label></div>", at) + 14);
+  };
+  await open(box, "A", "settings");
+  const owners = drawn();
+  await open(box, "B", "settings");
+  const each = drawn();
+  out = {
+    offRow: row(owners),
+    onRow: row(each),
+    last: owners.lastIndexOf("data-app-connector=") === owners.indexOf('data-app-connector="local_bridge"'),
+    writeBox: owners.indexOf('data-app-connector-write="local_bridge"') >= 0,
+  };
+""".replace("CAPABILITIES_DRAWN", CAPABILITIES_DRAWN)
+    )
+    drawn = (
+        '<div class="portal-app-switch-row">'
+        '<div class="portal-app-switch-copy"><strong>Local bridge</strong><small>' + LOCAL_BRIDGE_DETAIL + "</small></div>"
+        '<label class="toggle-switch" aria-label="Let the app use Local bridge"><input type="checkbox" data-app-connector="local_bridge"%s />'
+        '<span class="toggle-slider"></span></label>'
+        "</div>"
+    )
+    assert out["offRow"] == drawn % ""
+    # It runs on nobody's settings in the Portal: the same words on an app that uses each person's own connectors.
+    assert out["onRow"] == drawn % " checked"
+    assert out["last"] is True and out["writeBox"] is False
+
+
+def test_turning_the_local_bridge_on_asks_in_its_own_words_and_saves_it_in_the_connectors_list():
+    out = _page(
+        r"""
+  world.apps.B = { name: "App A", connectors_from: "visitor", manage: { connectors_enabled: ["jira"], connectors_from: "visitor" } };
+  const box = new FakeNode("detail");
+  const ask = async (id) => {
+    await open(box, id, "settings");
+    const at = dialogs.length;
+    fire("change", el({ "data-app-connector": "local_bridge" }, { checked: true }));
+    await settle();
+    const dialog = dialogs[at];
+    return { dialog: dialog, asked: { title: dialog.opts.title, message: dialog.opts.message, confirm: dialog.opts.confirmText, busy: dialog.opts.busyText } };
+  };
+  const owners = await ask("A");
+  const before = sent("PATCH", "/api/apps/A").length;
+  const running = Promise.resolve().then(() => owners.dialog.opts.action(true));
+  await settle();
+  const save = pending("PATCH", "/api/apps/A")[0];
+  answer(save, 200, app("A", { manage: { connectors_enabled: ["jira", "github", "local_bridge"] } }));
+  await running;
+  owners.dialog.resolve(true);
+  await settle();
+  const html = box.querySelector('[data-app-settings="capabilities"]').innerHTML;
+  const checked = /data-app-connector="local_bridge" checked/.test(html);
+  const each = await ask("B");
+  out = { owners: owners.asked, each: each.asked, before: before, body: save.body, checked: checked, toasts: toasts };
+"""
+    )
+    assert out["owners"] == LOCAL_BRIDGE_QUESTION
+    # The Portal asks nobody again for it, so an app on each person's own connectors is told the same.
+    assert out["each"] == LOCAL_BRIDGE_QUESTION
+    assert out["before"] == 0
+    assert out["body"] == {"connectors_enabled": ["jira", "github", "local_bridge"]}
+    assert out["checked"] is True and out["toasts"] == []
+
+
+def test_the_local_bridge_costs_the_owner_nothing_so_a_wider_audience_is_not_warned_about_it():
+    out = _page(
+        r"""
+  world.apps.A = { manage: { connectors_enabled: ["local_bridge"] } };
+  world.apps.B = { manage: { connectors_enabled: ["jira", "local_bridge"] } };
+  const box = new FakeNode("detail");
+  const warned = async (id) => {
+    await open(box, id, "settings");
+    const at = dialogs.length;
+    fire("change", el({ name: "app-audience" }, { value: "platform" }));
+    await settle();
+    if (dialogs.length === at) return null;
+    dialogs[at].resolve(false);
+    await settle();
+    return dialogs[at].opts.message;
+  };
+  out = { alone: await warned("A"), withJira: await warned("B") };
+"""
+    )
+    assert out["alone"] is None
+    assert out["withJira"] == "Visitors will read these systems with your connector's account."
 
 
 def test_image_analysis_is_offered_only_where_the_portal_offers_it():

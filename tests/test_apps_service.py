@@ -17,6 +17,7 @@ from _apps_helpers import (
     remove_from_allowlist,
     reset_apps_state,
 )
+from app.config import get_settings
 from app.models import App, AppAuditEvent
 from app.services.apps.access import (
     HandoffCodeStore,
@@ -383,6 +384,7 @@ def test_host_spec_and_desired_state(world):
         "visitor_key": app.visitor_key,
         "env": {"MY_SETTING": "x", "EFP_APP_TOKEN": app.token_value},
         "limits": {"memory_mb": None, "data_mb": None},
+        "local_bridge": False,
     }
     assert desired_app(world.db, app) == {"id": app.id, **spec, "current_sha": None}
     world.deploys.start_deploy(app, None, world.users["owner"])
@@ -417,7 +419,7 @@ def test_image_analysis_is_turned_on_in_the_connectors_list_and_is_never_writabl
 
     # The distinction has a name: the proxied types, and what an app can be given besides them.
     assert names.APP_CONNECTOR_TYPES == ("jira", "confluence", "github", "jenkins", "nexus", "splunk", "heet")
-    assert names.APP_CAPABILITY_TYPES == (names.APP_IMAGE_ANALYSIS,) == ("image_analysis",)
+    assert names.APP_CAPABILITY_TYPES == (names.APP_IMAGE_ANALYSIS, names.APP_LOCAL_BRIDGE) == ("image_analysis", "local_bridge")
     assert names.APP_ENABLED_TYPES == names.APP_CONNECTOR_TYPES + names.APP_CAPABILITY_TYPES
     assert not set(names.APP_CONNECTOR_TYPES) & set(names.APP_CAPABILITY_TYPES)
 
@@ -546,6 +548,62 @@ def test_the_host_is_told_before_a_change_is_saved(world):
     assert app.visibility == "public"
     assert world.host.specs[app.id]["visibility"] == "public"
     assert "app.visibility_changed" in _actions(world.db, app) and _actions(world.db, app).count("app.visibility_changed") == 1
+
+
+def test_the_local_bridge_is_a_switch_in_the_same_list_and_the_host_is_told(world, monkeypatch):
+    from app.services.apps import names
+    from app.services.apps.app_service import check_connector_types
+
+    assert names.APP_LOCAL_BRIDGE == "local_bridge"
+    # It runs on nobody's settings in the Portal, so no member is asked for it here.
+    assert names.APP_SETTINGS_FREE_TYPES == ("local_bridge",)
+    app = world.deployed()
+    owner = world.users["owner"]
+    assert host_spec(world.db, app)["local_bridge"] is False
+
+    # Turned on: the host's gateway is the one that tells the app's pages, so the host is told.
+    world.host.calls.clear()
+    assert world.service.update(app, owner, connectors_enabled=["jira", "local_bridge"]) == ["connectors_enabled"]
+    assert app.connectors_enabled == ["jira", "local_bridge"] and names.has_capability(app.connectors_enabled, "local_bridge") is True
+    assert world.host.names() == ["put_app"] and world.host.specs[app.id]["local_bridge"] is True
+    assert desired_app(world.db, app)["local_bridge"] is True  # and again whenever the host boots
+    assert _actions(world.db, app)[-1] == "app.updated"
+
+    # Another switch of the list leaves the bridge as it is: nothing the host needs to hear.
+    world.host.calls.clear()
+    world.service.update(app, owner, connectors_enabled=["local_bridge", "github"], connectors_write=["github"])
+    assert world.host.calls == [] and app.connectors_write == ["github"]
+
+    # There is nothing to write to.
+    with pytest.raises(AppValidationError) as refused:
+        world.service.update(app, owner, connectors_write=["local_bridge"])
+    assert refused.value.code == "connector_not_writable"
+    with pytest.raises(AppValidationError):
+        check_connector_types(["local_bridge"], writable=True)
+
+    # The host is away: the switch is refused rather than recorded here alone.
+    world.host.fail["put_app"] = AppHostUnavailable()
+    with pytest.raises(AppHostUnavailable):
+        world.service.update(app, owner, connectors_enabled=["github"])
+    world.db.refresh(app)
+    assert app.connectors_enabled == ["local_bridge", "github"] and world.host.specs[app.id]["local_bridge"] is True
+
+    world.host.fail.clear()
+    world.host.calls.clear()
+    world.service.update(app, owner, connectors_enabled=["github"])
+    assert world.host.names() == ["put_app"] and world.host.specs[app.id]["local_bridge"] is False
+
+    # A Portal that does not offer its local connectors offers the bridge to no app, whatever was chosen before.
+    world.service.update(app, owner, connectors_enabled=["local_bridge"])
+    assert host_spec(world.db, app)["local_bridge"] is True
+    monkeypatch.setattr(get_settings(), "connectors_enabled", False)
+    assert host_spec(world.db, app)["local_bridge"] is False and desired_app(world.db, app)["local_bridge"] is False
+    monkeypatch.setattr(get_settings(), "connectors_enabled", True)
+
+    # A new owner starts with everything off, the bridge included.
+    world.service.update(app, owner, connectors_enabled=["local_bridge"])
+    world.service.transfer_owner(app, world.users["admin"], world.users["mate"])
+    assert app.connectors_enabled == [] and world.host.specs[app.id]["local_bridge"] is False
 
 
 def test_an_app_the_host_has_never_seen_changes_freely(world):

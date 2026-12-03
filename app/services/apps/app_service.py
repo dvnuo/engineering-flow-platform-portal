@@ -54,6 +54,7 @@ from app.services.apps.manifest import DESCRIPTION_MAX_LENGTH, NAME_MAX_LENGTH, 
 from app.services.apps.names import (
     APP_CAPABILITY_TYPES,
     APP_CONNECTOR_TYPES,
+    APP_LOCAL_BRIDGE,
     APP_READ_ONLY_CONNECTOR_TYPES,
     APP_ENABLED_TYPES,
     APP_VISIBILITIES,
@@ -74,6 +75,7 @@ from app.services.apps.names import (
     VISIBILITY_ANYONE,
     check_slug,
     generated_slug,
+    has_capability,
     is_valid_slug,
     slug_taken_error,
     slugify,
@@ -536,6 +538,7 @@ class AppService:
         changed: list[str] = []
         events: list[tuple[str, dict]] = []
         spec_changed = False
+        enabled_before = list(app.connectors_enabled or [])
         for field_name in (
             "name",
             "description",
@@ -564,6 +567,10 @@ class AppService:
         # a grant the visitor no longer has or one they have not been given).
         asks = {"llm_enabled", "connectors_enabled", "connectors_write"}
         if "connectors_from" in changed or (app.connectors_from == CONNECTORS_FROM_VISITOR and asks & set(changed)):
+            spec_changed = True
+        # The Local bridge was turned on or off: the host's gateway is the
+        # one that tells the app's pages.
+        if has_capability(enabled_before, APP_LOCAL_BRIDGE) != has_capability(app.connectors_enabled, APP_LOCAL_BRIDGE):
             spec_changed = True
         if "visibility" in new and new["visibility"] != app.visibility:
             previous = app.visibility

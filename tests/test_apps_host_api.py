@@ -301,6 +301,7 @@ def test_desired_state_lists_every_app_that_is_not_deleted(harness):
         "visitor_key": board.visitor_key,
         "env": {"MY_SETTING": "x", "EFP_APP_TOKEN": board.token_value},
         "limits": {"memory_mb": None, "data_mb": None},
+        "local_bridge": False,
     }
     assert items["wiki"]["enabled"] is False and items["wiki"]["disabled_reason"] == "Under review"
     assert items["wiki"]["current_sha"] is None

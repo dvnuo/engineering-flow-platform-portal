@@ -205,6 +205,32 @@ allow, and nothing is spent or read on your behalf:
 - **A wider audience** while any of them is on reminds you of the same,
   because more people will then spend and read on your behalf.
 
+## Using the visitor's own computer
+
+**Local bridge**, in the same list under **Settings**, is different from the
+rest: it uses nothing of yours. It lets the app's pages work with the
+computer of the person who has them open, through EFP Bridge on that
+computer: run commands there, read and write files in a folder of the app's
+own, open a browser window. That is how an app takes a screenshot of a phone
+plugged into somebody's laptop, or runs a tool that is installed there.
+
+- *Everyone who opens the app is asked once, on the app's page, whether it
+  may use their computer.* One click on **Allow** starts EFP Bridge, pairs
+  it with their browser and lets the app in; a visitor needs no Portal page
+  for it. After that the app's commands run as that person without a
+  question each, so turn it on only for an app whose code you trust with
+  that.
+- The switch decides whether the app may ask at all, and takes effect
+  without a restart. It costs nothing and counts against no limit.
+- It is the same whichever connectors the app uses, and it is not on the
+  permission page of an app that uses **Each person's own**: the question is
+  the app's, and the answer is kept on that person's computer, where they
+  can take it back in the bridge's settings.
+- The page does the work, not your server: your Python code never reaches
+  anybody's computer. The app repository describes the library a page uses
+  (LOCAL_BRIDGE.md in its docs) and has a complete example,
+  workstation-check.
+
 ## Looking after it
 
 - **Environment variables**: settings and secrets your code reads from its
