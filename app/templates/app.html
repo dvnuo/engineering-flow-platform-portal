@@ -107,6 +107,11 @@
             <button id="shortcuts-btn" class="portal-account-item" type="button" role="menuitem">
               <i data-lucide="keyboard" class="w-4 h-4"></i>{{ t("Keyboard shortcuts") }}
             </button>
+            {% if desktop_enabled() %}
+            <a class="portal-account-item" href="/desktop/devices" target="_blank" rel="noopener" role="menuitem">
+              <i data-lucide="monitor" class="w-4 h-4"></i>{{ t("EFP Desktop computers") }}
+            </a>
+            {% endif %}
             <div class="portal-account-sep" role="separator"></div>
             <button id="logout-btn" class="portal-account-item" type="button" role="menuitem">
               <i data-lucide="log-out" class="w-4 h-4"></i>{{ t("Sign out") }}

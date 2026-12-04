@@ -15,6 +15,7 @@ from app.models.delegation_rule import DelegationRule, DelegationRuleRun, Delega
 from app.models.user_connector import UserConnector
 from app.models.usage_daily_rollup import UsageDailyRollup
 from app.models.error_event import ErrorEvent
+from app.models.desktop_token import DesktopToken
 from app.models.app import (
     App,
     AppAuditEvent,
@@ -56,4 +57,5 @@ __all__ = [
     "PlatformSetting",
     "UsageDailyRollup",
     "ErrorEvent",
+    "DesktopToken",
 ]

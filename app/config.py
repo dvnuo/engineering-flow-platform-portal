@@ -259,6 +259,10 @@ class Settings(BaseSettings):
     # hosted Inspector; members then use the desktop app. The Inspector talks
     # to the local bridge on the member's computer, never to Portal.
     appium_inspector_dir: str = Field(default="", validation_alias="EFP_APPIUM_INSPECTOR_DIR")
+    # Directory of the Windows tools the desktop app downloads: <tool>.exe, or
+    # <tool>.zip for a tool that is a folder (app/services/desktop/catalogue.py).
+    # Empty turns the Portal's desktop side off: its pages and its API answer 404.
+    desktop_tools_dir: str = Field(default="", validation_alias="EFP_DESKTOP_TOOLS_DIR")
     # The network recordings use when a member's BrowserStack connector does
     # not say: "" (public), "private-managed" (start BrowserStack Local on
     # the member's computer), or "private-external". Teams whose apps live on

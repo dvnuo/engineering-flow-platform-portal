@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{# What /desktop/authorize shows a member whose desktop app asks to sign in:
+   which computer asks, what allowing it means, and the two answers. The
+   look is the access page's (unauthorized.html). The form posts to this
+   origin only and carries a value made for this member and this request
+   (app/services/desktop/signin.py); the page is never shown inside a frame. #}
+{% block content %}
+<div class="portal-access-shell">
+  <main class="portal-access-card portal-consent-card" aria-labelledby="desktop-authorize-title" data-desktop-authorize="{{ kind }}">
+    <div class="portal-access-visual" aria-hidden="true">
+      <span class="portal-access-orbit"></span>
+      <span class="portal-access-pulse"></span>
+      <span class="portal-access-shield">
+        <i data-lucide="{{ 'monitor-check' if kind == 'ask' else 'monitor-x' }}" class="w-10 h-10"></i>
+      </span>
+    </div>
+
+    <div class="portal-access-eyebrow">EFP Desktop</div>
+    {% if kind == "ask" %}
+    {% if asked.name %}
+    <h1 id="desktop-authorize-title">{{ t("Sign in to EFP Desktop on {computer}?", computer=asked.name) }}</h1>
+    {% else %}
+    <h1 id="desktop-authorize-title">{{ t("Sign in to EFP Desktop?") }}</h1>
+    {% endif %}
+    <p class="portal-access-copy">
+      {{ t("EFP Desktop on that computer asks to sign in as you. Allow it only if you pressed Sign in there yourself just now.") }}
+    </p>
+
+    {% if stale %}
+    <div class="portal-access-notice" role="status">
+      <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+      <span>{{ t("This page was open for a while. Please read it again and answer once more.") }}</span>
+    </div>
+    {% endif %}
+
+    <ul class="portal-consent-list">
+      <li class="portal-consent-item">
+        <i data-lucide="key-round" class="w-4 h-4"></i>
+        <div>
+          <strong>{{ t("It reads your connector settings, passwords and tokens included") }}</strong>
+          <small>{{ t("Your own, and the ones your group or the platform set for you. They are kept on that computer for as long as it is signed in.") }}</small>
+        </div>
+      </li>
+      <li class="portal-consent-item">
+        <i data-lucide="terminal" class="w-4 h-4"></i>
+        <div>
+          <strong>{{ t("It runs the connectors' tools on that computer") }}</strong>
+          <small>{{ t("For the connectors you switch on there, your assistants use those accounts from that computer and its network.") }}</small>
+        </div>
+      </li>
+    </ul>
+
+    <ul class="portal-consent-facts">
+      <li><i data-lucide="check" class="w-4 h-4"></i><span>{{ t("It cannot change anything on the Portal.") }}</span></li>
+      <li><i data-lucide="check" class="w-4 h-4"></i><span>{{ t("You can end this at any time: sign out in EFP Desktop, or remove the computer here.") }} <a href="{{ devices_path }}" target="_blank" rel="noopener">{{ t("Computers signed in") }}</a></span></li>
+    </ul>
+
+    <form method="post" action="{{ action }}" class="portal-access-actions">
+      {% for name, value in fields.items() %}
+      <input type="hidden" name="{{ name }}" value="{{ value }}" />
+      {% endfor %}
+      <input type="hidden" name="token" value="{{ form_token }}" />
+      <button type="submit" name="answer" value="deny" class="portal-btn" data-desktop-deny>{{ t("Cancel") }}</button>
+      <button type="submit" name="answer" value="allow" class="portal-btn is-primary" data-desktop-allow>
+        <i data-lucide="check" class="w-4 h-4"></i>
+        <span>{{ t("Allow") }}</span>
+      </button>
+    </form>
+
+    {% set username_html %}<strong>{{ username }}</strong>{% endset %}
+    <p class="portal-access-help">{{ t("You are signed in as {name}.", name=username_html)|safe }}</p>
+    {% else %}
+    <h1 id="desktop-authorize-title">{{ t("Nothing to approve") }}</h1>
+    <p class="portal-access-copy">
+      {{ t("This page is opened by EFP Desktop when you sign in there. Go back to EFP Desktop and press Sign in again.") }}
+    </p>
+    {% endif %}
+  </main>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  window.lucide?.createIcons();
+});
+</script>
+{% endblock %}
