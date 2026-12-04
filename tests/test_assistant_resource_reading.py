@@ -187,7 +187,7 @@ def _service(pods=(), *, metrics=None, core_error=None):
 
 AGENT = SimpleNamespace(id="agent-1", namespace="efp-agents", cpu="250m", memory="512Mi")
 CONFIGURED_REQUESTS = {"cpu": "250m", "memory": "512Mi", "ephemeral_storage": None}
-CONFIGURED_LIMITS = {"cpu": "1", "memory": "2Gi", "ephemeral_storage": None}
+CONFIGURED_LIMITS = {"cpu": "2", "memory": "2Gi", "ephemeral_storage": None}
 
 
 def test_without_a_cluster_the_reading_is_what_the_portal_would_configure():
@@ -483,13 +483,13 @@ def test_the_pod_template_only_gains_local_disk_bounds_when_they_are_set():
         settings.default_agent_ephemeral_storage_limit = ""
         resources = service._build_agent_container_resources(AGENT)
         assert resources.requests == {"cpu": "250m", "memory": "512Mi"}
-        assert resources.limits == {"cpu": "1", "memory": "2Gi"}
+        assert resources.limits == {"cpu": "2", "memory": "2Gi"}
 
         settings.default_agent_ephemeral_storage = " 2Gi "
         settings.default_agent_ephemeral_storage_limit = "10Gi"
         resources = service._build_agent_container_resources(AGENT)
         assert resources.requests == {"cpu": "250m", "memory": "512Mi", "ephemeral-storage": "2Gi"}
-        assert resources.limits == {"cpu": "1", "memory": "2Gi", "ephemeral-storage": "10Gi"}
+        assert resources.limits == {"cpu": "2", "memory": "2Gi", "ephemeral-storage": "10Gi"}
         reading = service.get_agent_resource_reading(AGENT)
         assert reading["requests"]["ephemeral_storage"] == "2Gi"
         assert reading["limits"]["ephemeral_storage"] == "10Gi"
@@ -497,7 +497,7 @@ def test_the_pod_template_only_gains_local_disk_bounds_when_they_are_set():
         settings.default_agent_ephemeral_storage = ""
         resources = service._build_agent_container_resources(SimpleNamespace(id="a", cpu=None, memory=None))
         assert resources.requests is None
-        assert resources.limits == {"cpu": "1", "memory": "2Gi", "ephemeral-storage": "10Gi"}
+        assert resources.limits == {"cpu": "2", "memory": "2Gi", "ephemeral-storage": "10Gi"}
     finally:
         settings.default_agent_ephemeral_storage, settings.default_agent_ephemeral_storage_limit = original
 
