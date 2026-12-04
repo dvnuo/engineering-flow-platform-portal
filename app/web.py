@@ -100,6 +100,7 @@ from app.services.connector_defaults_service import (
     sanitized_seed,
 )
 from app.services.connector_defaults_sync import rollout_profiles, sync_followers
+from app.services.desktop.catalogue import desktop_enabled
 from app.services.authorization import (
     ROLE_GROUP_ADMIN,
     ROLE_SYSTEM_ADMIN,
@@ -243,6 +244,9 @@ templates.env.globals['copilot_enterprise_sso_url'] = copilot_enterprise_sso_url
 # t(), tn(), current_locale() and i18n_bootstrap(): the request's language,
 # bound by the middleware in app.main and by _session_user_access below.
 templates.env.globals.update(template_globals())
+# The account menu links to the computers the desktop app is signed in on,
+# where the deployment has a desktop app to sign in (app/desktop_pages.py).
+templates.env.globals["desktop_enabled"] = desktop_enabled
 proxy_service = ProxyService()
 runtime_execution_context_service = RuntimeExecutionContextService()
 k8s_service = K8sService()
@@ -2753,13 +2757,16 @@ def _login_page_context(*, password_form: bool = False) -> dict:
 # site: /share/{token}; /apps/launch/{slug} with an optional ?next= whose
 # value is one percent-encoded path under that same app (/{slug}/...), which
 # the launch page checks again before it passes it on (app/apps_pages.py);
-# and /apps/launch itself, the sign-in of the app center.
+# /apps/launch itself, the sign-in of the app center; and the two pages of
+# the desktop app (app/desktop_pages.py), which take nothing in the address:
+# a sign-in request waits in a cookie while the member signs in.
 POST_LOGIN_NEXT_COOKIE = "portal_next"
 _SAFE_NEXT_PATH = re.compile(
     r"^(?:/share/[A-Za-z0-9_-]{8,128}/?"
     r"|(?=.{1,2048}$)/apps/launch/(?P<app>[a-z0-9][a-z0-9-]{1,38}[a-z0-9])"
     r"(?:\?next=%2[Ff](?P=app)%2[Ff](?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})*)?"
-    r"|/apps/launch)$"
+    r"|/apps/launch"
+    r"|/desktop/(?:authorize|devices))$"
 )
 
 

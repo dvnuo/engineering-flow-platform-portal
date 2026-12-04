@@ -193,6 +193,7 @@ html[lang^="zh"] .portal-account-group-label { letter-spacing: 0; }
 .portal-account-options.is-four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .portal-account-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; color: var(--portal-text); font-size: 13px; font-weight: 500; text-align: left; cursor: pointer; }
 .portal-account-item svg { flex: none; color: var(--portal-text-secondary); }
+a.portal-account-item { text-decoration: none; }
 .portal-account-item:hover, .portal-account-item:focus-visible { background: var(--portal-surface-soft); outline: none; }
 .portal-account-item.is-active, .portal-account-item.is-active svg { color: var(--portal-accent-strong); }
 
@@ -6526,6 +6527,27 @@ details[open] > summary .message-file-chevron { transform: translateY(2px) rotat
   flex: 0 0 auto;
   margin-top: 2px;
   color: var(--portal-success, var(--portal-accent-strong));
+}
+
+.portal-consent-facts a {
+  color: var(--portal-accent-strong);
+  font-weight: 600;
+}
+
+/* The computers EFP Desktop is signed in on (desktop_devices.html): the name
+   takes the room, the button keeps its size. */
+.portal-device-item > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.portal-device-item strong {
+  overflow-wrap: anywhere;
+}
+
+.portal-device-item form {
+  flex: 0 0 auto;
+  align-self: center;
 }
 
 .portal-consent-note {

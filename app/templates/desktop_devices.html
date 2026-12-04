@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{# /desktop/devices: the computers a member signed EFP Desktop in on, each
+   with a button that ends it. The look is the access page's
+   (unauthorized.html); the forms post to this origin only and carry a value
+   made for this member (app/services/desktop/signin.py). #}
+{% block content %}
+<div class="portal-access-shell">
+  <main class="portal-access-card portal-consent-card" aria-labelledby="desktop-devices-title" data-desktop-devices>
+    <div class="portal-access-visual" aria-hidden="true">
+      <span class="portal-access-orbit"></span>
+      <span class="portal-access-pulse"></span>
+      <span class="portal-access-shield">
+        <i data-lucide="monitor" class="w-10 h-10"></i>
+      </span>
+    </div>
+
+    <div class="portal-access-eyebrow">EFP Desktop</div>
+    <h1 id="desktop-devices-title">{{ t("Computers signed in") }}</h1>
+    <p class="portal-access-copy">
+      {{ t("Each of these computers can read your connector settings and use them. Remove one you no longer use, or one you lost.") }}
+    </p>
+
+    {% if removed %}
+    <div class="portal-access-notice" role="status">
+      <i data-lucide="check" class="w-4 h-4"></i>
+      <span>{{ t("Removed. That computer gets nothing more from the Portal. What it already holds stays on it until EFP Desktop there next calls the Portal, so if the computer is lost, change the passwords and tokens of your connectors.") }}</span>
+    </div>
+    {% endif %}
+
+    {% if devices %}
+    <ul class="portal-consent-list">
+      {% for device in devices %}
+      <li class="portal-consent-item portal-device-item" data-desktop-device="{{ device.id }}">
+        <i data-lucide="monitor" class="w-4 h-4"></i>
+        <div>
+          <strong>{{ device.name or t("A computer without a name") }}</strong>
+          <small>
+            {{ t("Signed in") }} <time datetime="{{ device.created }}">{{ device.created }}</time>
+            {% if device.used %}&middot; {{ t("last used") }} <time datetime="{{ device.used }}">{{ device.used }}</time>{% endif %}
+          </small>
+        </div>
+        <form method="post" action="{{ action }}">
+          <input type="hidden" name="id" value="{{ device.id }}" />
+          <input type="hidden" name="token" value="{{ form_token }}" />
+          <button type="submit" class="portal-btn" data-desktop-remove>{{ t("Remove") }}</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="portal-access-copy">{{ t("No computer is signed in.") }}</p>
+    {% endif %}
+
+    <p class="portal-access-help">{{ t("A computer that has not been used for {days} days is signed out by itself.", days=idle_days) }}</p>
+    {% set username_html %}<strong>{{ username }}</strong>{% endset %}
+    <p class="portal-access-help">{{ t("You are signed in as {name}.", name=username_html)|safe }}</p>
+
+    <div class="portal-access-actions">
+      <a class="portal-btn" href="/app">{{ t("Back to the Portal") }}</a>
+    </div>
+  </main>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  window.lucide?.createIcons();
+  // The times are stored in UTC; the member reads them in their own.
+  document.querySelectorAll("time[datetime]").forEach((el) => {
+    const when = new Date(el.getAttribute("datetime"));
+    if (!Number.isNaN(when.getTime())) {
+      el.textContent = when.toLocaleString(document.documentElement.lang || undefined, { dateStyle: "medium", timeStyle: "short" });
+    }
+  });
+});
+</script>
+{% endblock %}

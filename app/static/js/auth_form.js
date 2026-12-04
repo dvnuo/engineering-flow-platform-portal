@@ -90,6 +90,9 @@ function postLoginDestination(nextPath) {
     }
   }
   if (/^\/share\/[A-Za-z0-9_-]+\/?$/.test(candidate)) return candidate;
+  // The desktop app's sign-in and the list of computers it is signed in on
+  // (app/desktop_pages.py): two fixed paths, nothing in the address.
+  if (candidate === "/desktop/authorize" || candidate === "/desktop/devices") return candidate;
   if (candidate.length <= 2048 && APP_LAUNCH_NEXT_PATH.test(candidate)) return candidate;
   return "/app";
 }

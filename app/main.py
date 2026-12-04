@@ -242,6 +242,15 @@ app.include_router(internal_session_metadata_router)
 app.include_router(session_shares_router)
 app.include_router(share_pages_router)
 
+# The desktop app (docs/DESKTOP_CONTRACT.md): its API, which takes a desktop
+# token and never a cookie, and the pages a member approves a sign-in on.
+# All of it answers 404 while EFP_DESKTOP_TOOLS_DIR is not set.
+from app.api.desktop import router as desktop_router  # noqa: E402
+from app.desktop_pages import router as desktop_pages_router  # noqa: E402
+
+app.include_router(desktop_router)
+app.include_router(desktop_pages_router)
+
 # Apps (APPS_PLAN.md): the owner API, the app host's API, the launch page, and
 # the deployments the last run left unfinished. All of it answers 404 and does
 # nothing while APPS_ENABLED is off.

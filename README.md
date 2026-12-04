@@ -14,6 +14,7 @@ Portal is the web interface and control plane for Engineering Flow Platform. Mem
 | [Kubernetes deployment](k8s/README.md) | The manifests supplied with this repository. |
 | [Portal / Runtime Contract](docs/PORTAL_RUNTIME_CONTRACT.md) | Runtime boundaries, configuration, routing, sessions, and assets. |
 | [Connectors Contract](docs/CONNECTORS_CONTRACT.md) | Portal, runtime, and local bridge protocol. |
+| [Desktop Contract](docs/DESKTOP_CONTRACT.md) | Sign-in, connector settings and tool downloads for the desktop app. |
 | [Phase 5 Productization](docs/PHASE5_PRODUCTIZATION.md) | Capability snapshots, session metadata, and task supersession. |
 | [Integration smoke checks](integration/README.md) | Portal contract checks and their limits. |
 

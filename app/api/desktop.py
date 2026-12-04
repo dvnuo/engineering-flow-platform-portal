@@ -1,0 +1,132 @@
+"""What the desktop app calls (docs/DESKTOP_CONTRACT.md).
+
+``POST /api/desktop/token`` ends a sign-in that the member approved in their
+browser (app/desktop_pages.py); every other address takes the token that
+made, as ``Authorization: Bearer``, and nothing else: no cookie signs a
+desktop app in. A token whose member lost their access to the Portal is
+answered 401 like one that never existed, and the app then signs itself out.
+
+Everything here answers 404 while the deployment has no tools for the
+desktop app (``EFP_DESKTOP_TOOLS_DIR``).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import FileResponse, JSONResponse
+from sqlalchemy.orm import Session
+
+from app.db import get_db
+from app.i18n import N_
+from app.models.desktop_token import DesktopToken
+from app.models.user import User
+from app.services.apps.access import display_name_of, is_member_active
+from app.services.desktop import catalogue, signin, tokens
+from app.services.desktop.profile import build_profile
+from app.services.locale_service import locale_from_accept_language, resolve_locale_for_user
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/desktop", tags=["desktop"])
+
+NO_STORE = {"Cache-Control": "no-store"}
+TOKEN_REQUEST_MAX_BYTES = 16 * 1024
+
+
+def _require_desktop() -> None:
+    if not catalogue.desktop_enabled():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=N_("Not found"))
+
+
+@dataclass
+class DesktopCaller:
+    user: User
+    token: DesktopToken
+
+
+def desktop_caller(request: Request, db: Session = Depends(get_db)) -> DesktopCaller:
+    """The signed-in desktop app behind a request, or 401."""
+    _require_desktop()
+    scheme, _, presented = (request.headers.get("authorization") or "").partition(" ")
+    row = tokens.find(db, presented.strip()) if scheme.lower() == "bearer" else None
+    user = db.get(User, row.user_id) if row is not None else None
+    if row is None or user is None or not is_member_active(db, user):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=N_("Unauthorized"),
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    tokens.note_use(db, row)
+    return DesktopCaller(user=user, token=row)
+
+
+@router.post("/token")
+async def issue_token(request: Request, db: Session = Depends(get_db)):
+    """Trade an approval's code and the app's verifier for a token."""
+    _require_desktop()
+    body = await request.body()
+    if len(body) > TOKEN_REQUEST_MAX_BYTES:
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail=N_("Request too large"))
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        payload = None
+    if not isinstance(payload, dict):
+        payload = {}
+
+    refused = HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail=N_("This sign-in was not approved, or it took too long. Start it again from the desktop app."),
+    )
+    approval = signin.read_code(payload.get("code"))
+    if approval is None or not signin.verifier_matches(payload.get("verifier"), approval.challenge):
+        raise refused
+    user = db.get(User, approval.user_id)
+    if user is None or not is_member_active(db, user):
+        raise refused
+    value = tokens.issue(db, user.id, approval.grant_id, payload.get("name"))
+    if value is None:
+        # The code made a token already. Whoever holds that one keeps it; a
+        # second is not made.
+        logger.warning("desktop: a sign-in code was presented twice user_id=%s", user.id)
+        raise refused
+    logger.info("desktop: member %s signed a computer in", user.id)
+    return JSONResponse(
+        {"token": value, "user": {"username": str(user.username), "name": display_name_of(user)}},
+        headers=NO_STORE,
+    )
+
+
+@router.delete("/token", status_code=status.HTTP_204_NO_CONTENT)
+def revoke_token(caller: DesktopCaller = Depends(desktop_caller), db: Session = Depends(get_db)):
+    """The app signs itself out: its token stops working."""
+    tokens.revoke(db, caller.token)
+    logger.info("desktop: member %s signed a computer out", caller.user.id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT, headers=NO_STORE)
+
+
+@router.get("/profile")
+def read_profile(request: Request, caller: DesktopCaller = Depends(desktop_caller), db: Session = Depends(get_db)):
+    """The member's connectors, the tools' configuration for each, and the downloads.
+
+    The titles are in the language the app asks for (``Accept-Language``,
+    which it sets to its own), else the member's on the Portal.
+    """
+    locale = locale_from_accept_language(request.headers.get("accept-language"))
+    if not locale:
+        locale = resolve_locale_for_user(caller.user, None).ui_locale
+    return JSONResponse(build_profile(db, caller.user, locale), headers=NO_STORE)
+
+
+@router.get("/tools/{name}")
+def download_tool(name: str, caller: DesktopCaller = Depends(desktop_caller)):
+    """One tool, as the profile listed it."""
+    found = catalogue.tool_file(name)
+    if found is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=N_("Not found"))
+    path, _archive = found
+    return FileResponse(path, media_type="application/octet-stream", filename=path.name, headers=NO_STORE)

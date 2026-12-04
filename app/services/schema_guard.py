@@ -45,6 +45,7 @@ REQUIRED_PORTAL_TABLES = (
     "app_visits",
     "app_audit_events",
     "app_consents",
+    "desktop_tokens",
 )
 REQUIRED_DELEGATION_RULE_EVENT_COLUMNS = (
     "updated_at",
