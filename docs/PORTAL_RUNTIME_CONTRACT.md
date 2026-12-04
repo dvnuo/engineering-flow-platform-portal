@@ -121,15 +121,17 @@ Core full proxy routes include `GET /a/{agent_id}/api/sessions`, `DELETE /a/{age
 | Method | Runtime path | Portal use |
 |---|---|---|
 | GET | `/api/sessions` | List conversations |
-| GET | `/api/sessions/{session_id}` | Load a conversation and recovery metadata |
+| GET | `/api/sessions/{session_id}?view=transcript&limit=N[&before=<message id>]` | Load a page of a conversation and recovery metadata |
 | GET | `/api/sessions/{session_id}/chatlog` | Retrieve the runtime chat log |
 | DELETE | `/api/sessions/{session_id}` | Delete a conversation |
 | POST | `/api/sessions/{session_id}/rename` | Rename with `{ "name": "..." }` |
 | GET | `/api/sessions/{session_id}/context-usage` | Approximate context usage and compaction eligibility |
 | POST | `/api/sessions/{session_id}/compact` | Summarize the earlier conversation behind a compaction boundary |
 | POST | `/api/sessions/{session_id}/history/restore` | Put back the messages an older compaction removed |
-| POST | `/api/sessions/{session_id}/messages/{message_id}/edit/async` | Edit an earlier user turn and submit it again |
+| POST | `/api/sessions/{session_id}/messages/{message_id}/edit/async?view=transcript&limit=N` | Edit an earlier user turn and submit it again |
 | POST | `/api/sessions/{session_id}/messages/{message_id}/delete-from-here` | Remove that turn and later turns |
+
+The Portal never loads a session whole. It asks for the transcript view: what was said (user and assistant messages, compaction summaries, answered question cards), without tool calls or tool output, in pages of whole turns counted from the end. The answer carries `page` (`has_more`, `before`, `earlier_credits`): the chat draws the last page, puts a "Load earlier messages" row above it while `has_more` is true, and fetches the page in front with `before` when the member clicks the row or scrolls to the top. An earlier page is drawn on its own and inserted above what is on screen, so nothing already shown is redrawn. `earlier_credits` is what the turns above the page cost; the Context panel adds it to the turns on screen for "This session so far". A `404` with `code: "cursor_not_found"` means the `before` message no longer exists, and the chat loads the conversation again. A runtime image from before the view ignores the query and answers with the whole session and no `page`, which the Portal reads as "nothing above". The share page reads the same view, 500 messages a page, until `has_more` is false; a page that fails after the first one is a read to repeat, never a deleted session.
 
 The runtime reports whether manual compaction is supported and eligible. The UI disables it for unsupported, busy, or unauthorized sessions. A compaction removes nothing: the runtime appends a boundary message (`type: "compaction_summary"`, `metadata.compaction_boundary: true`) whose summary the model reads from, and every earlier message stays in the session. The response says `compacted: false` when the conversation was too short to summarize. The chat draws a boundary as a divider with the summary behind it; the share page shows the whole transcript and no divider. Sessions compacted by an older runtime lost their earlier messages to a rewrite; when the session metadata still names `last_manual_compact_checkpoint_id` the divider offers `history/restore`, which rebuilds the transcript from the checkpoints that rewrite left. Portal displays runtime recovery metadata and reconnects to active requests; it does not implement checkpoint recovery itself. Standalone summary, revert, and unrevert controls are not currently provided; the compaction action is the current UI for summarizing older conversation turns.
 

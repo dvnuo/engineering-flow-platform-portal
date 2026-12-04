@@ -7353,6 +7353,19 @@ details[open] > summary .message-file-chevron { transform: translateY(2px) rotat
 
 .portal-compaction-restore { height: 32px; border-radius: 999px; font-size: 12px; }
 
+/* -- earlier messages ------------------------------------------------------
+   The list holds the end of a conversation; this row at its top offers the
+   page in front. It keeps its height while that page is fetched, so nothing
+   under it moves until the messages arrive. */
+.portal-history-earlier {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  min-height: 32px;
+}
+
+.portal-history-earlier-btn { height: 32px; border-radius: 999px; font-size: 12px; }
+
 /* -- interactive input (questions and approvals) -------------------------- */
 
 /* The card stands in for the composer while it is up, so it sits where the

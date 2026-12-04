@@ -6031,6 +6031,8 @@ function handleMessageScroll() {
   if (!el) return;
   stickToBottom = distanceFromBottom(el) <= SCROLL_STICK_THRESHOLD_PX;
   syncJumpToLatestButton();
+  // Reaching the top asks for the messages above it.
+  if (typeof maybeLoadEarlierHistory === "function") maybeLoadEarlierHistory(el);
 }
 
 // force: user asked for it (new message sent, "Jump to latest" clicked), so
@@ -7664,6 +7666,21 @@ async function agentApiFor(agentId, path, options = {}) {
   return api(`/a/${agentId}${path}`, options);
 }
 
+// A conversation is fetched the way the transcript shows it, a page at a time:
+// what was said, the summaries, the answered questions, and no tool output. A
+// long agent session weighs tens of megabytes whole; a page of it weighs some
+// tens of kilobytes. The runtime answers with whole turns and says in `page`
+// whether more lies above and which `before` fetches it. A runtime image from
+// before the view ignores the query and answers with the whole session and no
+// `page`, which reads as "nothing above".
+const TRANSCRIPT_PAGE_MESSAGES = 60;
+
+function sessionTranscriptPath(sessionId, { limit = TRANSCRIPT_PAGE_MESSAGES, before = "" } = {}) {
+  const query = [`view=transcript`, `limit=${encodeURIComponent(String(limit))}`];
+  if (before) query.push(`before=${encodeURIComponent(String(before))}`);
+  return `/api/sessions/${encodeURIComponent(sessionId)}?${query.join("&")}`;
+}
+
 function focusComposer() {
   if (!dom.chatInput || dom.chatInput.offsetParent === null) return;
   dom.chatInput.focus();
@@ -7784,6 +7801,10 @@ const transcript = {
   sessionId: null,
   generation: 0,
   phase: "idle",
+  // What lies above the messages on screen: the cursor that fetches the page
+  // in front of them ("" when the conversation is whole) and what the turns
+  // up there cost.
+  earlier: { before: "", credits: null, loading: false },
 };
 
 /**
@@ -7797,6 +7818,7 @@ function beginTranscript(agentId, sessionId) {
   transcript.agentId = agentId || null;
   transcript.sessionId = sessionId || null;
   transcript.phase = "loading";
+  transcript.earlier = { before: "", credits: null, loading: false };
   return { agentId: transcript.agentId, sessionId: transcript.sessionId, generation: transcript.generation };
 }
 
@@ -10891,7 +10913,11 @@ async function beginEditAndResendFromStoppedRow(agentId, assistantArticle) {
 }
 
 async function latestUserMessageInSession(agentId, sessionId) {
-  const data = await agentApiFor(agentId, `/api/sessions/${encodeURIComponent(sessionId)}`);
+  // The last turn is enough: it opens with the message asked about.
+  const path = typeof sessionTranscriptPath === "function"
+    ? sessionTranscriptPath(sessionId, { limit: 1 })
+    : `/api/sessions/${encodeURIComponent(sessionId)}`;
+  const data = await agentApiFor(agentId, path);
   const messages = Array.isArray(data?.messages) ? data.messages : [];
   const latest = [...messages].reverse().find((message) => message && message.role === "user" && message.id);
   if (!latest) return null;
@@ -13143,7 +13169,10 @@ function renderContextUsagePanel(snapshot) {
   const modelLabel = [snapshot?.model?.provider_id, snapshot?.model?.model_id].filter(Boolean).join(" / ") || "—";
   const scopeLabel = snapshot?.scope === "last_request" ? t("last model request") : t("current session estimate");
   const billing = contextBillingView(snapshot);
-  const sessionCredits = (typeof sumVisibleAssistantCredits === "function") ? sumVisibleAssistantCredits(dom.messageList) : null;
+  // The turns on screen, plus the ones above them that are not loaded.
+  const visibleCredits = (typeof sumVisibleAssistantCredits === "function") ? sumVisibleAssistantCredits(dom.messageList) : null;
+  const earlierCredits = (typeof earlierHistoryCredits === "function") ? earlierHistoryCredits() : null;
+  const sessionCredits = (visibleCredits == null && earlierCredits == null) ? null : (visibleCredits || 0) + (earlierCredits || 0);
   const costGuideHtml = (typeof buildCostGuideHtml === "function") ? buildCostGuideHtml() : "";
 
   setToolPanel(t("Context"), `
@@ -14251,14 +14280,26 @@ async function restoreCompactedHistory(button = null) {
   }
 }
 
-function renderChatHistory(messages, metadata = {}) {
+// `page` is the session answer's `page` (what lies above these messages).
+// `into` collects the rows of an earlier page for prependEarlierHistory
+// instead of redrawing the list.
+function renderChatHistory(messages, metadata = {}, { page = null, into = null } = {}) {
   if (!dom.messageList) return;
-  if (!messages.length) { clearMessageListToWelcome(); return; }
-  dom.messageList.innerHTML = "";
+  const target = into || dom.messageList;
+  if (!into) {
+    if (!messages.length) {
+      if (typeof setEarlierHistory === "function") setEarlierHistory(null);
+      clearMessageListToWelcome();
+      return;
+    }
+    dom.messageList.innerHTML = "";
+  }
   const displayEntries = groupSessionMessagesForDisplay(messages);
   // A budget-pause notice (with its Continue button) belongs to the turn the
   // member can still continue: the last one. Earlier pauses were moved past.
-  const lastAssistantEntry = [...displayEntries].reverse().find((entry) => entry.type === "assistant_group") || null;
+  const lastAssistantEntry = into
+    ? null
+    : ([...displayEntries].reverse().find((entry) => entry.type === "assistant_group") || null);
   displayEntries.forEach((entry) => {
     if (entry.type === "message") {
       const message = entry.message;
@@ -14297,16 +14338,16 @@ function renderChatHistory(messages, metadata = {}) {
         if (typeof renderIcons === "function") renderIcons(attachmentDiv);
         article.appendChild(attachmentDiv);
       }
-      container.appendChild(article); dom.messageList.appendChild(container);
+      container.appendChild(article); target.appendChild(container);
       return;
     }
     if (entry.type === "question_answer") {
-      appendQuestionAnswerRows(dom.messageList, entry.pairs, { messageId: entry.message?.id || "" });
+      appendQuestionAnswerRows(target, entry.pairs, { messageId: entry.message?.id || "" });
       return;
     }
     if (entry.type === "compaction") {
       if (typeof buildCompactionDividerNode === "function") {
-        dom.messageList.appendChild(buildCompactionDividerNode(entry, {
+        target.appendChild(buildCompactionDividerNode(entry, {
           restorable: !entry.boundary && compactedHistoryIsRestorable(metadata),
         }));
       }
@@ -14355,11 +14396,13 @@ function renderChatHistory(messages, metadata = {}) {
         const budgetPause = budgetPauseInfo(last) || budgetPauseInfo(last?.metadata);
         if (budgetPause) applyBudgetPauseNotice(row, budgetPause);
       }
-      dom.messageList.appendChild(row);
+      target.appendChild(row);
     }
   });
+  if (into) return;
   renderMarkdown(dom.messageList);
   decorateToolMessages(dom.messageList);
+  if (typeof setEarlierHistory === "function") setEarlierHistory(page);
   scrollToBottom({ force: true });
   if (typeof settleMessageRows === "function") settleMessageRows();
   // The rebuild takes anything not born of history with it, including a card
@@ -14368,6 +14411,133 @@ function renderChatHistory(messages, metadata = {}) {
   document.dispatchEvent(new CustomEvent("portal:history-rendered", {
     detail: { agentId: state.selectedAgentId },
   }));
+}
+
+/* ===== earlier messages =====================================================
+ *
+ * The list holds the end of the conversation and grows upward a page at a
+ * time. A row at its top offers the page in front; scrolling to the top asks
+ * for it as well. A page is whole turns, so it is drawn on its own and put in
+ * front of what is there: nothing on screen is redrawn, and a reply that is
+ * being written further down is left alone.
+ */
+const EARLIER_HISTORY_SCROLL_PX = 240;
+
+function setEarlierHistory(page) {
+  const info = page && typeof page === "object" ? page : null;
+  const before = info && info.has_more && info.before ? String(info.before) : "";
+  const credits = before && info.earlier_credits != null ? Number(info.earlier_credits) : NaN;
+  transcript.earlier = {
+    before,
+    credits: Number.isFinite(credits) && credits >= 0 ? credits : null,
+    loading: false,
+  };
+  syncEarlierHistoryRow();
+}
+
+// What the turns above the loaded messages cost, for the session's total.
+function earlierHistoryCredits() {
+  if (transcript.agentId !== state.selectedAgentId) return null;
+  return transcript.earlier?.credits ?? null;
+}
+
+function earlierHistoryRow() {
+  return dom.messageList?.querySelector?.('[data-history-earlier="1"]') || null;
+}
+
+function syncEarlierHistoryRow() {
+  const list = dom.messageList;
+  if (!list) return;
+  const existing = earlierHistoryRow();
+  if (!transcript.earlier?.before) {
+    if (existing) existing.remove();
+    return;
+  }
+  if (existing) {
+    if (list.firstChild !== existing) list.insertBefore(existing, list.firstChild);
+    return;
+  }
+  const row = document.createElement("div");
+  row.className = "portal-history-earlier";
+  row.dataset.historyEarlier = "1";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "toolbar-secondary-btn portal-history-earlier-btn";
+  button.textContent = t("Load earlier messages");
+  button.addEventListener("click", () => { void loadEarlierHistory(); });
+  row.appendChild(button);
+  list.insertBefore(row, list.firstChild);
+}
+
+function maybeLoadEarlierHistory(scroller) {
+  if (!scroller || scroller.scrollTop > EARLIER_HISTORY_SCROLL_PX) return;
+  if (!transcript.earlier?.before || transcript.earlier.loading) return;
+  void loadEarlierHistory();
+}
+
+async function loadEarlierHistory() {
+  const earlier = transcript.earlier;
+  if (!earlier || !earlier.before || earlier.loading) return false;
+  if (transcript.phase !== "ready") return false;
+  const row = earlierHistoryRow();
+  if (!row) return false;
+  const token = currentTranscriptToken();
+  const { agentId, sessionId } = token;
+  if (!agentId || !sessionId) return false;
+  earlier.loading = true;
+  const button = row.querySelector("button");
+  const release = button && typeof window !== "undefined" && typeof window.portalBusyButton === "function"
+    ? window.portalBusyButton(button, t("Loading…"))
+    : null;
+  // The answer is for the conversation and the cursor it was asked with.
+  const stillWanted = () => transcriptTokenIsCurrent(token) && transcript.earlier === earlier;
+  let data;
+  try {
+    data = await agentApiFor(agentId, sessionTranscriptPath(sessionId, { before: earlier.before }));
+  } catch (error) {
+    if (!stillWanted()) return false;
+    earlier.loading = false;
+    if (typeof release === "function") release();
+    const message = String(error?.message || error || "");
+    if (message.includes("cursor_not_found")) {
+      // The message this page was to end before is gone (edited away,
+      // deleted elsewhere): what is on screen is out of date as a whole.
+      await loadSessionForAgent(agentId, sessionId, { render: agentId === state.selectedAgentId, force: true });
+      return false;
+    }
+    showToast(t("Could not load earlier messages: {error}", { error: message }));
+    return false;
+  }
+  if (!stillWanted()) return false;
+  if (typeof release === "function") release();
+  prependEarlierHistory(Array.isArray(data?.messages) ? data.messages : [], data?.metadata || {}, data?.page || null);
+  return true;
+}
+
+function prependEarlierHistory(messages, metadata = {}, page = null) {
+  const list = dom.messageList;
+  if (!list) return;
+  const scroller = messageScrollContainer();
+  // Rows the browser skips stand in with a remembered or a placeholder
+  // height. Lay everything out for the measurement, so that what the reader
+  // is looking at stays exactly where it is.
+  if (list.dataset) delete list.dataset.rowsSettled;
+  const heightBefore = scroller ? scroller.scrollHeight : 0;
+  const topBefore = scroller ? scroller.scrollTop : 0;
+  const holder = document.createElement("div");
+  renderChatHistory(messages, metadata, { into: holder });
+  const rows = Array.from(holder.children);
+  const marker = earlierHistoryRow();
+  const anchor = marker ? marker.nextSibling : list.firstChild;
+  rows.forEach((row) => list.insertBefore(row, anchor));
+  rows.forEach((row) => {
+    renderMarkdown(row);
+    decorateToolMessages(row);
+  });
+  setEarlierHistory(page);
+  addEditButtonsToMessages();
+  if (scroller) scroller.scrollTop = topBefore + (scroller.scrollHeight - heightBefore);
+  if (typeof settleMessageRows === "function") settleMessageRows();
 }
 
 // Rows get content-visibility: auto only after the browser has laid them out
@@ -14991,7 +15161,12 @@ async function loadSessionForAgent(agentId, sessionId, { render = agentId === st
 
   let data;
   try {
-    data = await agentApiFor(agentId, `/api/sessions/${encodeURIComponent(normalized)}`);
+    data = await agentApiFor(
+      agentId,
+      typeof sessionTranscriptPath === "function"
+        ? sessionTranscriptPath(normalized)
+        : `/api/sessions/${encodeURIComponent(normalized)}`,
+    );
   } catch (error) {
     const message = String(error?.message || "");
     if (message.includes("404") || message.includes("410") || message.toLowerCase().includes("no longer exists")) {
@@ -15078,7 +15253,7 @@ async function loadSessionForAgent(agentId, sessionId, { render = agentId === st
     const split = (typeof splitHistoryForFollowedRun === "function")
       ? splitHistoryForFollowedRun(agentId, normalized, normalizedPayload.messages || [])
       : { messages: normalizedPayload.messages || [], followed: false };
-    renderChatHistory(split.messages, normalizedPayload.metadata || {});
+    renderChatHistory(split.messages, normalizedPayload.metadata || {}, { page: data?.page || null });
     markTranscriptReady(token);
     if (split.followed && typeof restoreFollowedChatRunView === "function") restoreFollowedChatRunView(agentId, split);
     addEditButtonsToMessages();
@@ -22380,7 +22555,7 @@ function finalizeEditedSessionMessages(agentId, sessionId, requestCtx, data = {}
   }
 
   if (shouldRenderEditedSessionForAgent(agentId, sessionId)) {
-    renderChatHistory(messages, data.metadata || {});
+    renderChatHistory(messages, data.metadata || {}, { page: data.page || null });
     addEditButtonsToMessages();
     renderIcons();
     scrollToBottom();
@@ -22417,7 +22592,13 @@ async function pollEditedSessionUntilComplete(agentId, finalSessionId, requestId
     if (!chatState?.currentRequest || chatState.currentRequest.clientRequestId !== requestId) return;
 
     try {
-      const data = await agentApiFor(agentId, `/api/sessions/${encodeURIComponent(finalSessionId)}`);
+      // The end of the conversation is where the regenerated turn lands.
+      const data = await agentApiFor(
+        agentId,
+        typeof sessionTranscriptPath === "function"
+          ? sessionTranscriptPath(finalSessionId)
+          : `/api/sessions/${encodeURIComponent(finalSessionId)}`,
+      );
       const messages = Array.isArray(data?.messages) ? data.messages : [];
       const assistant = findAssistantAfterEditedUserMessage(messages, replacementUserMessageId, requestId);
       if (assistant) {
@@ -22625,7 +22806,10 @@ function addEditButtonsToMessages() {
 async function reconcileOptimisticUserMessageId(agentId, sessionId, article) {
   if (!agentId || !sessionId || !article) return null;
   try {
-    const data = await agentApiFor(agentId, `/api/sessions/${encodeURIComponent(sessionId)}`);
+    const path = typeof sessionTranscriptPath === "function"
+      ? sessionTranscriptPath(sessionId, { limit: 1 })
+      : `/api/sessions/${encodeURIComponent(sessionId)}`;
+    const data = await agentApiFor(agentId, path);
     const messages = Array.isArray(data?.messages) ? data.messages : [];
     const latestUser = [...messages].reverse().find((message) => message && message.role === "user" && message.id);
     if (!latestUser || article.isConnected === false) return null;
@@ -22915,7 +23099,10 @@ function bindEvents() {
     let accepted = false;
 
     try {
-      const response = await fetch(`/a/${agentId}/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/edit/async`, {
+      // What the edit leaves is drawn from the answer: asked for as a page
+      // of the transcript, like the session itself.
+      const editView = typeof TRANSCRIPT_PAGE_MESSAGES === "number" ? `?view=transcript&limit=${TRANSCRIPT_PAGE_MESSAGES}` : "";
+      const response = await fetch(`/a/${agentId}/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/edit/async${editView}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(editBody)
@@ -22976,7 +23163,7 @@ function bindEvents() {
 
       if (state.selectedAgentId === agentId) {
         if (Array.isArray(result.messages)) {
-          renderChatHistory(result.messages);
+          renderChatHistory(result.messages, {}, { page: result.page || null });
         }
         removeWelcomeMessageIfPresent();
         if (dom.messageList) {
