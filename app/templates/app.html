@@ -344,6 +344,16 @@
               <i data-lucide="chevron-right" class="w-4 h-4 portal-admin-nav-chevron"></i>
             </button>
             {% endif %}
+            {# A page of its own (app/desktop_pages.py): there before the Portal
+               has anything for the desktop app, since a pull is how it gets it. #}
+            <a id="desktop-releases-nav-item" class="portal-list-row portal-admin-nav-row" href="/desktop/releases" target="_blank" rel="noopener">
+              <i data-lucide="package" class="w-5 h-5"></i>
+              <span class="portal-admin-nav-copy">
+                <strong>{{ t("EFP Desktop releases") }}</strong>
+                <small>{{ t("Pull the desktop app and its tools from GitHub") }}</small>
+              </span>
+              <i data-lucide="external-link" class="w-4 h-4 portal-admin-nav-chevron"></i>
+            </a>
             {% endif %}
           </div>
         </section>

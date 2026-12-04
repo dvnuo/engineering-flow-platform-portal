@@ -6550,6 +6550,31 @@ details[open] > summary .message-file-chevron { transform: translateY(2px) rotat
   align-self: center;
 }
 
+/* The releases an administrator pulls (desktop_releases.html): the facts of
+   each kind stack, and its two buttons sit one above the other. */
+.portal-release-item small + small {
+  margin-top: 6px;
+}
+
+/* Named with its item, so that the rule for a device item's own div does not
+   let the buttons shrink under their words. */
+.portal-release-item > .portal-release-actions {
+  display: grid;
+  flex: 0 0 auto;
+  align-self: center;
+  gap: 8px;
+}
+
+.portal-release-actions .portal-btn {
+  width: 100%;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+a.portal-admin-nav-row {
+  text-decoration: none;
+}
+
 .portal-consent-note {
   text-align: left;
 }
@@ -6578,6 +6603,10 @@ details[open] > summary .message-file-chevron { transform: translateY(2px) rotat
   .portal-access-card { padding: 30px 20px; }
   .portal-access-actions { display: grid; }
   .portal-access-actions .portal-btn { width: 100%; }
+  /* A release's two buttons go under its facts, side by side. */
+  .portal-release-item { flex-wrap: wrap; }
+  .portal-release-item > div:first-of-type { flex-basis: 0; }
+  .portal-release-item > .portal-release-actions { flex: 1 0 100%; grid-auto-flow: column; grid-auto-columns: 1fr; }
 }
 
 @keyframes portal-message-in {

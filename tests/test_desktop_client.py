@@ -18,7 +18,7 @@ from app.db import get_db
 from app.i18n import translate
 from app.models.desktop_token import DesktopToken
 from app.services.connector_registry import get_connector_spec
-from app.services.desktop import catalogue, signin, tokens, tools_config
+from app.services.desktop import catalogue, release as app_release, signin, tokens, tools_config
 from app.services.group_service import GroupService
 from app.services.runtime_profile_seed_service import RuntimeProfileSeedService
 from app.services.runtime_profile_service import RuntimeProfileService
@@ -685,6 +685,9 @@ def test_the_image_is_built_with_the_tools_the_catalogue_names():
     built, provided = listed("BUILT_TOOLS"), listed("PROVIDED_TOOLS")
     assert not set(built) & set(provided)
     assert sorted(built + provided) == sorted(spec.name for spec in catalogue.TOOL_SPECS)
+    # The app itself comes with the statement its build signed, under the names the Portal looks for.
+    assert f'"$STAGE/{app_release.APP_FILE}"' in script and f'"$STAGE/{app_release.RELEASE_FILE}"' in script
+    assert '"$OUTPUT_DIR"/*.json' in script
     # Every tool the script is given has a source to be given from.
     for name in provided:
         assert re.search(rf"^    {re.escape(name)}\) printf '%s' \"\$\{{DESKTOP_[A-Z0-9_]+_SOURCE:-\}}\" ;;$", script, re.MULTILINE), name
@@ -737,6 +740,137 @@ def test_the_account_menu_links_to_the_computers_only_where_there_is_a_desktop_s
     assert template is not None and harness.web.templates.env.globals["desktop_enabled"]() is True
     monkeypatch.setattr(get_settings(), "desktop_tools_dir", "")
     assert harness.web.templates.env.globals["desktop_enabled"]() is False
+
+
+# --- the app itself ----------------------------------------------------------------------------
+
+APP_EXE = b"MZ efp desktop 0.5.0"
+SIGNATURE = base64.b64encode(b"s" * 64).decode()
+
+
+def _offer_app(tools, version="0.5.0", program=APP_EXE, **changed):
+    (tools / app_release.APP_FILE).write_bytes(program)
+    statement = {"version": version, "size": len(program), "sha256": hashlib.sha256(program).hexdigest(), "signature": SIGNATURE}
+    statement.update(changed)
+    (tools / app_release.RELEASE_FILE).write_text(json.dumps(statement), encoding="utf-8")
+    catalogue.reset_digests()
+
+
+def test_the_app_itself_is_offered_as_its_build_signed_it_without_a_sign_in(harness):
+    assert harness.client.get("/api/desktop/release").status_code == 404
+    assert harness.client.get(f"/api/desktop/release/{app_release.APP_FILE}").status_code == 404
+
+    _offer_app(harness.tools)
+    answer = harness.client.get("/api/desktop/release")
+    assert answer.status_code == 200 and answer.headers["cache-control"] == "no-store"
+    assert answer.json() == {
+        "version": "0.5.0",
+        "size": len(APP_EXE),
+        "sha256": hashlib.sha256(APP_EXE).hexdigest(),
+        "signature": SIGNATURE,
+        "minimum": "",
+        "url": "/api/desktop/release/efp-desktop.exe",
+    }
+    program = harness.client.get(answer.json()["url"])
+    assert program.status_code == 200 and program.content == APP_EXE
+    assert 'filename="efp-desktop.exe"' in program.headers["content-disposition"]
+    # The statement is not a tool, and no tool's address reaches the app.
+    assert app_release.APP_FILE.removesuffix(".exe") not in {spec.name for spec in catalogue.TOOL_SPECS}
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"sha256": "0" * 64},
+        {"size": len(APP_EXE) + 1},
+        {"size": True},
+        {"version": "newest"},
+        {"version": "1"},
+        {"version": 5},
+        {"signature": base64.b64encode(b"short").decode()},
+        {"signature": "not base64 !"},
+        {"signature": None},
+    ],
+)
+def test_a_statement_that_does_not_describe_the_program_is_not_offered(harness, changed):
+    _offer_app(harness.tools, **changed)
+    assert app_release.current() is None
+    assert harness.client.get("/api/desktop/release").status_code == 404
+    assert harness.client.get(f"/api/desktop/release/{app_release.APP_FILE}").status_code == 404
+
+
+def test_a_statement_alone_a_program_alone_or_an_oversized_statement_is_not_offered(harness):
+    _offer_app(harness.tools)
+    (harness.tools / app_release.APP_FILE).unlink()
+    assert app_release.current() is None
+
+    _offer_app(harness.tools)
+    (harness.tools / app_release.RELEASE_FILE).unlink()
+    assert app_release.current() is None
+
+    _offer_app(harness.tools, note="x" * app_release.RELEASE_MAX_BYTES)
+    assert app_release.current() is None
+    (harness.tools / app_release.RELEASE_FILE).write_text("[1, 2]", encoding="utf-8")
+    assert app_release.current() is None
+    (harness.tools / app_release.RELEASE_FILE).write_text("{not json", encoding="utf-8")
+    assert app_release.current() is None
+
+    # A program that was replaced without its statement is no longer the one that was signed.
+    _offer_app(harness.tools)
+    assert app_release.current() is not None
+    (harness.tools / app_release.APP_FILE).write_bytes(b"MZ another build, same name")
+    catalogue.reset_digests()
+    assert app_release.current() is None
+
+
+def test_versions_compare_as_numbers():
+    key = app_release.version_key
+    assert key("0.5") == key("0.5.0") == (0, 5, 0, 0)
+    assert key("0.10.0") > key("0.9.9") and key("1.0") > key("0.99.99.99")
+    for not_a_version in ("", "5", "v0.5", "0.5-beta", "0.5.", "1.2.3.4.5", "0.1234567", None, 0.5):
+        assert key(not_a_version) is None, not_a_version
+
+
+def _asked_as(harness, token, agent, **headers):
+    return harness.client.get("/api/desktop/profile", headers={**_bearer(token), "User-Agent": agent, **headers})
+
+
+def test_an_app_older_than_the_portal_answers_is_told_to_update(harness, monkeypatch):
+    token = _sign_in(harness, harness.alice)
+    _offer_app(harness.tools)
+    assert _asked_as(harness, token, "EFP-Desktop/0.1").status_code == 200  # no minimum: any app will do
+
+    monkeypatch.setattr(get_settings(), "desktop_minimum_version", "0.5.0")
+    assert harness.client.get("/api/desktop/release").json()["minimum"] == "0.5.0"
+    for agent in ("EFP-Desktop/0.4.9", "EFP-Desktop/0.4", "Go-http-client/1.1", "EFP-Desktop/", "NotEFP-Desktop/0.3 EFP-Desktop/0.4.0"):
+        refused = _asked_as(harness, token, agent)
+        assert refused.status_code == 426, agent
+        assert "too old" in refused.json()["detail"]
+    for agent in ("EFP-Desktop/0.5.0", "EFP-Desktop/0.5", "EFP-Desktop/0.10.0 (Windows)", "EFP-Desktop/1.0"):
+        assert _asked_as(harness, token, agent).status_code == 200, agent
+
+    # Signing in is refused the same way, before the code is spent.
+    code = _approve(harness, harness.alice)
+    harness.viewer["value"] = (None, "missing_session")
+    payload = {"code": code, "verifier": VERIFIER, "name": "ALICE-PC"}
+    assert harness.client.post("/api/desktop/token", json=payload, headers={"User-Agent": "EFP-Desktop/0.4.0"}).status_code == 426
+    assert harness.client.post("/api/desktop/token", json=payload, headers={"User-Agent": "EFP-Desktop/0.5.0"}).status_code == 200
+    # The way out stays open to the app that was refused.
+    assert harness.client.get("/api/desktop/release", headers={"User-Agent": "EFP-Desktop/0.1"}).status_code == 200
+    assert harness.client.get(f"/api/desktop/release/{app_release.APP_FILE}", headers={"User-Agent": "EFP-Desktop/0.1"}).status_code == 200
+    # A minimum that is not a version is no minimum.
+    monkeypatch.setattr(get_settings(), "desktop_minimum_version", "newest")
+    assert app_release.minimum_version() == ""
+    assert _asked_as(harness, token, "EFP-Desktop/0.1").status_code == 200
+
+
+def test_the_computers_page_offers_the_app_when_the_portal_has_it(harness):
+    _as(harness, harness.alice)
+    assert "data-desktop-download" not in harness.client.get("/desktop/devices").text
+    _offer_app(harness.tools, version="0.6.1")
+    page = harness.client.get("/desktop/devices").text
+    assert 'href="/api/desktop/release/efp-desktop.exe"' in page and "data-desktop-download" in page
+    assert "Download EFP Desktop 0.6.1 for Windows" in page
 
 
 # --- the table ---------------------------------------------------------------------------------

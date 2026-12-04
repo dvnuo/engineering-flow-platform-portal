@@ -14,6 +14,14 @@ The Dockerfile copies this directory to `/opt/efp-desktop-tools` and points
 `EFP_DESKTOP_TOOLS_DIR` at it. An image built without the script holds no
 tool, and its Portal has no desktop side: the pages and the API answer 404.
 
+This is one of two ways. The other needs no new image: a system administrator
+pulls the tools, and the app itself, from their GitHub releases on the
+Portal's `/desktop/releases` page
+([Desktop Contract](../docs/DESKTOP_CONTRACT.md), section 9). A pulled file is
+offered instead of the one of the same name here, and what a release does not
+hold is still offered from here, so the two can be used together: the image
+holds a set that works, and releases move single tools forward.
+
 ## What the script puts here
 
 **The connectors' own tools** (`jira`, `confluence`, `jenkins`, `nexus`,
@@ -50,6 +58,22 @@ DESKTOP_KUBECTL_SOURCE=/downloads/kubectl.exe \
 DESKTOP_AWS_CLI_SOURCE=/downloads/AWSCLIV2 \
 DESKTOP_SAML2AWS_SOURCE=/downloads/saml2aws.exe \
 scripts/prepare-desktop-tools.sh
+```
+
+## The app itself
+
+`DESKTOP_APP_SOURCE` names `efp-desktop.exe` as the desktop app's own build
+made it. The Portal then offers the app: members download it from the
+EFP Desktop computers page, and an installed app finds a newer one there and
+updates to it. Next to the program the script expects
+`efp-desktop.release.json`, the statement that build signed (the version, the
+size, the hash, the signature); `DESKTOP_APP_RELEASE` names it when it is
+somewhere else. A statement that does not describe the program stops the run.
+The Portal holds no key and checks no signature: the app does, against the
+key it was built with ([Desktop Contract](../docs/DESKTOP_CONTRACT.md), section 8).
+
+```bash
+DESKTOP_APP_SOURCE=/downloads/efp-desktop.exe scripts/prepare-desktop-tools.sh
 ```
 
 ## Without a new image

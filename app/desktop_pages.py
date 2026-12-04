@@ -1,12 +1,16 @@
-"""The pages a member sees for the desktop app: approving a sign-in, and the computers signed in.
+"""The desktop app's pages: approving a sign-in, the computers signed in, and the releases an administrator pulls.
 
 ``/desktop/authorize`` is opened by the desktop app in the member's browser
 (app/services/desktop/signin.py tells the whole exchange). The member reads
 which computer asks and allows it; the answer goes to that computer and
 nowhere else. ``/desktop/devices`` lists the computers a member signed in on
 and ends any of them, which is how a lost computer is cut off.
+``/desktop/releases`` is a system administrator's: it pulls the app and its
+tools from their GitHub releases (app/services/desktop/pull.py), and is there
+whether or not the Portal has anything for the desktop app yet, since a pull
+is one way to get it.
 
-Both forms post to this origin only (app/security/origin_guard.py refuses a
+The forms post to this origin only (app/security/origin_guard.py refuses a
 post from another site's page) and carry a value made for this member; the
 pages are never drawn inside a frame.
 """
@@ -25,7 +29,8 @@ from app.db import SessionLocal
 from app.i18n import N_
 from app.security.session_cookie import cookies_are_hardened
 from app.services.apps.access import display_name_of
-from app.services.desktop import catalogue, signin, tokens
+from app.services.authorization import is_system_admin
+from app.services.desktop import catalogue, pull, release as app_release, signin, store, tokens
 import app.web as portal_web
 
 logger = logging.getLogger(__name__)
@@ -34,6 +39,7 @@ router = APIRouter(tags=["desktop-pages"])
 
 AUTHORIZE_PATH = "/desktop/authorize"
 DEVICES_PATH = "/desktop/devices"
+RELEASES_PATH = "/desktop/releases"
 NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 # A frame around either page could put its button under whatever the member
 # thinks they are clicking.
@@ -204,6 +210,9 @@ def _devices(request: Request, *, removed: bool = False) -> Response:
             "username": display_name_of(user),
             "removed": removed,
             "idle_days": tokens.IDLE_DAYS,
+            "app_release": app_release.current(),
+            "app_release_url": f"/api/desktop/release/{app_release.APP_FILE}",
+            "releases_path": RELEASES_PATH if is_system_admin(user) else "",
         },
     )
 
@@ -242,3 +251,104 @@ async def remove_device(request: Request):
     _require_desktop()
     fields = await _form(request)
     return await run_in_threadpool(_remove, request, fields)
+
+
+# --- the releases an administrator pulls ----------------------------------------------
+
+
+def _release_admin(request: Request):
+    """``(administrator, None)``, or ``(None, where to send the browser instead)``. Anyone else gets 404."""
+    user, elsewhere = _viewer(request)
+    if elsewhere is not None:
+        return None, elsewhere
+    if user is None:
+        return None, _sign_in_first(RELEASES_PATH)
+    if not is_system_admin(user):
+        raise HTTPException(status_code=404, detail=N_("Not found"))
+    return user, None
+
+
+def _release_card(kind: str) -> dict:
+    """One kind of release as the page shows it: what members get, where it came from, what GitHub has."""
+    state = store.kept(kind)
+    looked = pull.latest(kind)
+    card = {
+        "kind": kind,
+        "repo": pull.repo_of(kind),
+        "current": state.current,
+        "previous": state.previous,
+        "latest": looked.found,
+        "latest_failed": looked.failed,
+        "job": pull.job(kind),
+        "version": "",
+        "count": 0,
+        "built_in": 0,
+        "image": False,  # whether the image holds one of its own, to go back to
+    }
+    image = catalogue.tools_dir()
+    if kind == store.APP:
+        offered = app_release.current()
+        card["version"] = offered.version if offered is not None else ""
+        card["image"] = image is not None and app_release.read(image) is not None
+    else:
+        pulled = store.current_dir(store.TOOLS)
+        files = [found[0] for found in (catalogue.tool_file(spec.name) for spec in catalogue.TOOL_SPECS) if found is not None]
+        card["count"] = len(files)
+        card["built_in"] = sum(1 for path in files if path.parent != pulled)
+        card["image"] = image is not None and catalogue.holds_tools(image)
+    return card
+
+
+def _releases(request: Request) -> Response:
+    user, elsewhere = _release_admin(request)
+    if elsewhere is not None:
+        return elsewhere
+    return _page(
+        request,
+        "desktop_releases.html",
+        {
+            "title": "EFP Desktop",
+            "cards": [_release_card(kind) for kind in store.KINDS],
+            "pull_action": f"{RELEASES_PATH}/pull",
+            "back_action": f"{RELEASES_PATH}/back",
+            "form_token": signin.releases_token(user.id),
+            "username": display_name_of(user),
+        },
+    )
+
+
+@router.get(RELEASES_PATH, response_class=HTMLResponse)
+def releases_page(request: Request):
+    return _releases(request)
+
+
+def _change_release(request: Request, fields: dict[str, str], *, back: bool) -> Response:
+    user, elsewhere = _release_admin(request)
+    if elsewhere is not None:
+        return elsewhere
+    kind = fields.get("kind") or ""
+    if kind in store.KINDS and signin.releases_token_matches(fields.get("token"), user.id):
+        running = pull.job(kind)
+        if running is not None and running.state == pull.RUNNING:
+            pass  # one change at a time: the page shows the pull that is running
+        elif back:
+            if store.go_back(kind):
+                pull.dismiss(kind)  # what the last pull brought is no longer the one in use
+                logger.info("desktop: administrator %s put the earlier release of the %s back in use", user.id, kind)
+        elif pull.start(kind, str(user.username)):
+            logger.info("desktop: administrator %s started a pull of the %s", user.id, kind)
+    return _redirect(RELEASES_PATH, 303)
+
+
+@router.post(f"{RELEASES_PATH}/pull", response_class=HTMLResponse)
+async def pull_release(request: Request):
+    """Fetch the latest release of the app or of the tools from GitHub. The page shows how it goes."""
+    fields = await _form(request)
+    return await run_in_threadpool(_change_release, request, fields, back=False)
+
+
+@router.post(f"{RELEASES_PATH}/back", response_class=HTMLResponse)
+async def use_earlier_release(request: Request):
+    """Offer the release that was in use before this one again."""
+    fields = await _form(request)
+    return await run_in_threadpool(_change_release, request, fields, back=True)

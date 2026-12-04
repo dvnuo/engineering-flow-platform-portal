@@ -130,6 +130,15 @@ def devices_token_matches(token: Any, user_id: int) -> bool:
     return _loads("devices", token, FORM_MAX_AGE) == [int(user_id)]
 
 
+def releases_token(user_id: int) -> str:
+    """What the forms of the administrator's releases page carry."""
+    return _serializer("releases").dumps([int(user_id)])
+
+
+def releases_token_matches(token: Any, user_id: int) -> bool:
+    return _loads("releases", token, FORM_MAX_AGE) == [int(user_id)]
+
+
 @dataclass(frozen=True)
 class Approval:
     user_id: int

@@ -7,10 +7,15 @@ The programs are Windows builds that the deployment puts in one directory
 how big each is and what its SHA-256 is, so the app can tell a finished
 download from a broken one and a new build from the one it has.
 
-Without that directory, or with no tool in it, the Portal has nothing for the
-desktop app, and every desktop address answers 404. An image built without
-``scripts/prepare-desktop-tools.sh`` is such a Portal: it has the directory
-and nothing in it.
+An administrator can also pull the tools from their GitHub release
+(app/services/desktop/pull.py). A pulled tool is offered instead of the one
+of the same name in that directory, and a tool the release does not hold is
+still offered from the directory.
+
+With no tool in either place the Portal has nothing for the desktop app, and
+every desktop address answers 404. An image built without
+``scripts/prepare-desktop-tools.sh`` is such a Portal until a release is
+pulled: it has the directory and nothing in it.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ import threading
 from typing import Optional
 
 from app.config import get_settings
+from app.services.desktop import store
 
 ARCHIVE_ZIP = "zip"
 
@@ -74,7 +80,7 @@ _digests: dict[str, tuple[tuple[int, int], str]] = {}
 
 
 def tools_dir() -> Optional[Path]:
-    """The directory of downloads, or None when the deployment has none."""
+    """The directory of downloads the deployment was built with, or None when it has none."""
     raw = str(get_settings().desktop_tools_dir or "").strip()
     if not raw:
         return None
@@ -82,16 +88,23 @@ def tools_dir() -> Optional[Path]:
     return path if path.is_dir() else None
 
 
-def desktop_enabled() -> bool:
-    """Whether the deployment has anything for the desktop app: one tool is enough."""
-    base = tools_dir()
-    if base is None:
-        return False
+def tool_dirs() -> list[Path]:
+    """Where a tool is looked for, in order: the pulled release in use, then what the deployment was built with."""
+    return [found for found in (store.current_dir(store.TOOLS), tools_dir()) if found is not None]
+
+
+def holds_tools(base: Path) -> bool:
+    """Whether a directory holds one of the tools the Portal offers."""
     try:
         present = {entry.name for entry in os.scandir(base)}
     except OSError:
         return False
     return any(f"{spec.name}{suffix}" in present for spec in TOOL_SPECS for suffix in (".exe", ".zip"))
+
+
+def desktop_enabled() -> bool:
+    """Whether the deployment has anything for the desktop app: one tool is enough."""
+    return any(holds_tools(base) for base in tool_dirs())
 
 
 def tool_spec(name: str) -> Optional[ToolSpec]:
@@ -104,17 +117,18 @@ def tool_file(name: str) -> Optional[tuple[Path, str]]:
     Only the names in ``TOOL_SPECS`` are looked for, so no request can name
     a path.
     """
-    base = tools_dir()
-    if base is None or name not in _SPECS:
+    if name not in _SPECS:
         return None
-    for suffix, archive in ((".exe", ""), (".zip", ARCHIVE_ZIP)):
-        candidate = base / f"{name}{suffix}"
-        if candidate.is_file():
-            return candidate, archive
+    for base in tool_dirs():
+        for suffix, archive in ((".exe", ""), (".zip", ARCHIVE_ZIP)):
+            candidate = base / f"{name}{suffix}"
+            if candidate.is_file():
+                return candidate, archive
     return None
 
 
-def _sha256(path: Path) -> tuple[int, str]:
+def file_digest(path: Path) -> tuple[int, str]:
+    """A file's size and SHA-256. It is read again only when it changed."""
     stat = path.stat()
     stamp = (stat.st_size, stat.st_mtime_ns)
     key = str(path)
@@ -141,7 +155,7 @@ def offered_tools() -> list[dict]:
             continue
         path, archive = found
         try:
-            size, digest = _sha256(path)
+            size, digest = file_digest(path)
         except OSError:
             continue
         tools.append(

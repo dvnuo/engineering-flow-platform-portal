@@ -7,6 +7,9 @@ portal.db
 .coverage
 .coverage.*
 htmlcov/
+# Releases pulled on /desktop/releases by a Portal run from a checkout
+# (EFP_DESKTOP_RELEASES_DIR).
+/data/
 # Built by scripts/prepare-desktop-tools.sh before the image build.
 desktop-tools/*
 !desktop-tools/README.md
