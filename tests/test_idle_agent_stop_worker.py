@@ -403,6 +403,82 @@ def test_one_pass_asks_a_bounded_number_of_runtimes_the_longest_idle_first(monke
     assert worker.k8s.stopped[-1] == ids["two-hours"]
 
 
+def _change_while_asked(TestingSessionLocal, worker, changes):
+    """Let ``changes`` (assistant name -> what to do with its row) happen while that runtime is asked."""
+    answer = worker._ask_runtime
+
+    def ask(agent):
+        change = changes.get(agent.name)
+        if change is not None:
+            other = TestingSessionLocal()
+            try:
+                change(other, other.get(Agent, agent.id))
+                other.commit()
+            finally:
+                other.close()
+        return answer(agent)
+
+    worker._ask_runtime = ask
+
+
+def test_an_assistant_used_stopped_or_deleted_during_the_pass_is_left_alone(monkeypatch):
+    TestingSessionLocal = _session_factory()
+    now = datetime.utcnow()
+    ids = _seed(
+        TestingSessionLocal,
+        {"name": "first", "last_activity_at": now - timedelta(days=5)},
+        {"name": "used", "last_activity_at": now - timedelta(days=4)},
+        {"name": "stopped-by-hand", "last_activity_at": now - timedelta(days=3)},
+        {"name": "deleted", "last_activity_at": now - timedelta(days=2)},
+        {"name": "used-while-asked", "last_activity_at": now - timedelta(days=1)},
+        {"name": "last", "last_activity_at": now - timedelta(hours=5)},
+    )
+    idle = {"busy": False, "idle_seconds": 10 * 86400}
+    answered = ["used", "stopped-by-hand", "deleted", "used-while-asked", "last"]
+    # The first runtime cannot say and is not past the long threshold: nothing is written for it,
+    # so nothing reloads the other rows by itself.
+    worker = _worker(
+        TestingSessionLocal, monkeypatch, idle_after=3600, unverified_after=30 * 86400,
+        runtime={name: idle for name in answered},
+    )
+
+    def use(_db, agent):
+        agent.last_activity_at = datetime.utcnow()
+
+    def stop(_db, agent):
+        agent.status = "stopped"
+
+    def delete(db, agent):
+        db.delete(agent)
+
+    def everything_else(db, _agent):
+        use(db, db.get(Agent, ids["used"]))
+        stop(db, db.get(Agent, ids["stopped-by-hand"]))
+        delete(db, db.get(Agent, ids["deleted"]))
+
+    _change_while_asked(TestingSessionLocal, worker, {"first": everything_else, "used-while-asked": use})
+
+    assert worker.run_once() == 1
+    assert worker.asked == ["first", "used-while-asked", "last"]
+    assert worker.k8s.stopped == [ids["last"]]
+    assert _agent_row(TestingSessionLocal, ids["used"]).status == "running"
+    assert _agent_row(TestingSessionLocal, ids["used-while-asked"]).status == "running"
+    assert _agent_row(TestingSessionLocal, ids["first"]).status == "running"
+
+
+def test_what_the_worker_remembers_about_silent_runtimes_does_not_pile_up(monkeypatch):
+    TestingSessionLocal = _session_factory()
+    now = datetime.utcnow()
+    _seed(TestingSessionLocal, {"name": "silent", "last_activity_at": now - timedelta(hours=2)})
+    worker = _worker(TestingSessionLocal, monkeypatch, idle_after=3600)
+    worker._unverified_until = {"gone-1": 0.0, "gone-2": 0.0}
+
+    assert worker.run_once() == 0
+
+    assert "gone-1" not in worker._unverified_until and "gone-2" not in worker._unverified_until
+    assert len(worker._unverified_until) == 1  # the one it could not ask this pass
+
+
 def test_the_candidates_are_the_running_assistants_past_the_cutoff(monkeypatch):
     TestingSessionLocal = _session_factory()
     now = datetime.utcnow()

@@ -34,6 +34,7 @@ from typing import Optional
 
 import httpx
 from sqlalchemy import select
+from sqlalchemy.exc import InvalidRequestError
 
 from app.config import get_settings
 from app.db import SessionLocal
@@ -141,6 +142,11 @@ class IdleAgentStopWorker:
         One pass asks at most ``idle_agent_stop_worker_batch_size`` runtimes;
         the assistants idle for longest are looked at first and the rest wait
         for the next pass.
+
+        The candidates are read once, and a pass that waits on many runtimes
+        takes minutes. Each row is therefore read again before its runtime is
+        asked and again before anything is done to it: an assistant used,
+        stopped or deleted while the pass ran is left alone.
         """
         if not self.k8s.enabled:
             return 0
@@ -151,6 +157,9 @@ class IdleAgentStopWorker:
         cutoff = now - timedelta(seconds=idle_after)
         unverified_cutoff = now - timedelta(seconds=self._unverified_idle_after_seconds())
 
+        mark = time.monotonic()
+        self._unverified_until = {key: until for key, until in self._unverified_until.items() if until > mark}
+
         db = SessionLocal()
         stopped = 0
         asked = 0
@@ -159,9 +168,9 @@ class IdleAgentStopWorker:
             task_repo = AgentTaskRepository(db)
             on_duty = self._agents_with_enabled_rules(db)
             for agent in agent_repo.list_idle_running(cutoff):
-                last_activity = agent.last_activity_at or agent.created_at
-                if last_activity is None or last_activity > cutoff:
-                    continue  # recently used or just started
+                last_activity = self._idle_since(db, agent, cutoff)
+                if last_activity is None:
+                    continue  # used, stopped or deleted since the candidates were read
                 if task_repo.has_active_task(agent.id):
                     continue  # busy running a task
                 if str(agent.id) in on_duty:
@@ -174,6 +183,10 @@ class IdleAgentStopWorker:
                         continue
                     asked += 1
                     verdict, last_active = self._runtime_verdict(agent, now)
+                    # The answer can take seconds to come.
+                    last_activity = self._idle_since(db, agent, cutoff)
+                    if last_activity is None:
+                        continue
 
                 if verdict == VERDICT_BUSY:
                     # Idle time starts when the work ends, not when it was asked for.
@@ -201,6 +214,20 @@ class IdleAgentStopWorker:
         return stopped
 
     # --- what the Portal knows -------------------------------------------------
+
+    @staticmethod
+    def _idle_since(db, agent, cutoff: datetime) -> Optional[datetime]:
+        """When the assistant was last used, read from the database now; ``None`` when it is no candidate any more."""
+        try:
+            db.refresh(agent)
+        except InvalidRequestError:
+            return None  # deleted in the meantime
+        if agent.status != "running":
+            return None
+        last_activity = agent.last_activity_at or agent.created_at
+        if last_activity is None or last_activity > cutoff:
+            return None  # recently used or just started
+        return last_activity
 
     @staticmethod
     def _agents_with_enabled_rules(db) -> set[str]:
