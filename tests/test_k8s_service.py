@@ -767,14 +767,14 @@ class K8sServiceNoopTest(unittest.TestCase):
         resources = self.service._build_agent_container_resources(agent)
         self.assertIsNotNone(resources)
         self.assertEqual(resources.requests, {"cpu": "250m", "memory": "512Mi"})
-        self.assertEqual(resources.limits, {"cpu": "1", "memory": "2Gi"})
+        self.assertEqual(resources.limits, {"cpu": "2", "memory": "2Gi"})
 
     def test_agent_container_resources_set_limits_even_without_requests(self):
         agent = SimpleNamespace(id="a1", cpu=None, memory=None)
         resources = self.service._build_agent_container_resources(agent)
         self.assertIsNotNone(resources)
         self.assertIsNone(resources.requests)
-        self.assertEqual(resources.limits, {"cpu": "1", "memory": "2Gi"})
+        self.assertEqual(resources.limits, {"cpu": "2", "memory": "2Gi"})
 
     def test_agent_container_resource_limits_are_configurable_and_optional(self):
         s = self.service.settings
@@ -869,8 +869,10 @@ class K8sServiceNoopTest(unittest.TestCase):
         self.assertEqual(probe.http_get.path, "/ready")
         self.assertEqual(probe.http_get.port, 8000)
         self.assertEqual(probe.initial_delay_seconds, 5)
-        self.assertEqual(probe.period_seconds, 10)
-        self.assertEqual(probe.failure_threshold, 60)
+        # Asked often, so a start is noticed within seconds; the pod keeps
+        # the same ten minutes to become ready.
+        self.assertEqual(probe.period_seconds, 3)
+        self.assertEqual(probe.failure_threshold, 200)
 
     def test_patch_deployment_sets_readiness_probe_and_recreate_strategy(self):
         self.service.enabled = True
@@ -904,8 +906,8 @@ class K8sServiceNoopTest(unittest.TestCase):
         self.assertEqual(probe["httpGet"]["path"], "/ready")
         self.assertEqual(probe["httpGet"]["port"], 8000)
         self.assertEqual(probe["initialDelaySeconds"], 5)
-        self.assertEqual(probe["periodSeconds"], 10)
-        self.assertEqual(probe["failureThreshold"], 60)
+        self.assertEqual(probe["periodSeconds"], 3)
+        self.assertEqual(probe["failureThreshold"], 200)
         env_names = {item["name"] for item in container["env"]}
         self.assertIn("EFP_PROFILE_CONFIG", env_names)
         self.assertIn("EFP_PROFILE_REVISION", env_names)

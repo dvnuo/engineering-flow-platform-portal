@@ -1,8 +1,10 @@
-from sqlalchemy import select
+from datetime import datetime
+from typing import Optional
+
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.agent import Agent
-from typing import Optional
 
 
 class AgentRepository:
@@ -42,6 +44,16 @@ class AgentRepository:
         stmt = select(Agent).where(Agent.status == status).order_by(Agent.created_at.asc())
         if limit is not None:
             stmt = stmt.limit(limit)
+        return list(self.db.scalars(stmt).all())
+
+    def list_idle_running(self, cutoff: datetime) -> list[Agent]:
+        """Running assistants not used since ``cutoff``, the ones idle for longest first."""
+        last_used = func.coalesce(Agent.last_activity_at, Agent.created_at)
+        stmt = (
+            select(Agent)
+            .where(Agent.status == "running", last_used <= cutoff)
+            .order_by(last_used.asc(), Agent.id.asc())
+        )
         return list(self.db.scalars(stmt).all())
 
     def get_by_id(self, agent_id: str) -> Optional[Agent]:

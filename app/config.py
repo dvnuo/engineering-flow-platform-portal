@@ -181,12 +181,21 @@ class Settings(BaseSettings):
     # Resource requests for a new agent pod. Kubernetes quantities; an empty
     # value leaves that request unset (the pod then only carries the limits
     # below). Configurable via DEFAULT_AGENT_CPU / DEFAULT_AGENT_MEMORY.
-    default_agent_cpu: str = Field(default="250m", validation_alias="DEFAULT_AGENT_CPU")
+    #
+    # The request is what the scheduler sets aside whether or not the assistant
+    # is doing anything, so it is sized for an assistant that waits: a waiting
+    # runtime uses almost no CPU, and CPU can be shared, so the CPU request is
+    # small and the limit below lets a build or a test run use what the node
+    # has free. Memory cannot be taken back from a pod that holds it, so the
+    # memory request stays at what a working runtime holds.
+    default_agent_cpu: str = Field(default="100m", validation_alias="DEFAULT_AGENT_CPU")
     default_agent_memory: str = Field(default="512Mi", validation_alias="DEFAULT_AGENT_MEMORY")
     # Hard ceilings on agent pod resources. Without limits, a runaway pod can
     # consume a whole node's CPU and hoard memory (never OOMKilled). Set as
-    # Kubernetes quantities; empty string disables that limit.
-    default_agent_cpu_limit: str = Field(default="1", validation_alias="DEFAULT_AGENT_CPU_LIMIT")
+    # Kubernetes quantities; empty string disables that limit. Above its CPU
+    # request a pod only gets CPU nobody else is asking for: when several are
+    # busy at once, each gets a share in proportion to its request.
+    default_agent_cpu_limit: str = Field(default="2", validation_alias="DEFAULT_AGENT_CPU_LIMIT")
     default_agent_memory_limit: str = Field(default="2Gi", validation_alias="DEFAULT_AGENT_MEMORY_LIMIT")
     # Local (node) disk an agent pod may use outside its workspace volume: the
     # container's writable layer, /tmp and logs. Unset by default, which leaves
@@ -265,13 +274,23 @@ class Settings(BaseSettings):
     agent_task_reconcile_worker_initial_delay_seconds: int = Field(default=30, validation_alias="AGENT_TASK_RECONCILE_WORKER_INITIAL_DELAY_SECONDS")
     agent_task_reconcile_worker_interval_seconds: int = Field(default=5, validation_alias="AGENT_TASK_RECONCILE_WORKER_INTERVAL_SECONDS")
     agent_task_reconcile_worker_batch_size: int = Field(default=50, validation_alias="AGENT_TASK_RECONCILE_WORKER_BATCH_SIZE")
-    # Auto-stop long-idle agents (scale their deployment to 0) to reclaim
-    # resources. Idle = no user traffic (proxy/chat/task) for the threshold.
+    # Auto-stop idle agents (scale their deployment to 0) to reclaim
+    # resources; a message sent to a stopped assistant starts it again. Idle =
+    # no user traffic (proxy/chat/task) for the threshold, and the runtime
+    # itself saying it has had nothing in flight for that long: a turn that
+    # runs on after the browser was closed is not idle. An assistant whose
+    # runtime cannot say (an older image, a pod that does not answer) is only
+    # stopped after AGENT_IDLE_STOP_UNVERIFIED_AFTER_SECONDS. An assistant an
+    # enabled delegation rule dispatches to is never stopped for being idle.
     idle_agent_stop_worker_enabled: bool = Field(default=True, validation_alias="IDLE_AGENT_STOP_WORKER_ENABLED")
     idle_agent_stop_worker_initial_delay_seconds: int = Field(default=120, validation_alias="IDLE_AGENT_STOP_WORKER_INITIAL_DELAY_SECONDS")
     idle_agent_stop_worker_interval_seconds: int = Field(default=600, validation_alias="IDLE_AGENT_STOP_WORKER_INTERVAL_SECONDS")
     idle_agent_stop_worker_batch_size: int = Field(default=100, validation_alias="IDLE_AGENT_STOP_WORKER_BATCH_SIZE")
-    agent_idle_stop_after_seconds: int = Field(default=259200, validation_alias="AGENT_IDLE_STOP_AFTER_SECONDS")  # 3 days
+    agent_idle_stop_after_seconds: int = Field(default=3600, validation_alias="AGENT_IDLE_STOP_AFTER_SECONDS")  # 1 hour
+    agent_idle_stop_unverified_after_seconds: int = Field(
+        default=259200,  # 3 days
+        validation_alias="AGENT_IDLE_STOP_UNVERIFIED_AFTER_SECONDS",
+    )
     # Daily usage rollups (app/services/usage_rollup_service.py): the worker
     # recomputes the last USAGE_ROLLUP_WINDOW_DAYS days every interval and
     # prunes terminal executions older than EXECUTION_RETENTION_DAYS after

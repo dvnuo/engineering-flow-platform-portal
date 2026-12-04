@@ -164,9 +164,9 @@ The configured bootstrap administrator is created when missing and automatically
 | `K8S_PVC_ACCESS_MODES` | PVC access modes | `["ReadWriteOnce"]` |
 | `DEFAULT_AGENT_IMAGE_REPO` | Default agent image repository (the runtime image) | `ghcr.io/dvnuo/engineering-flow-platform` |
 | `DEFAULT_AGENT_IMAGE_TAG` | Default agent image tag | `latest` |
-| `DEFAULT_AGENT_CPU` | CPU request for a new agent pod (empty leaves the request unset) | `250m` |
+| `DEFAULT_AGENT_CPU` | CPU request for a new agent pod (empty leaves the request unset) | `100m` |
 | `DEFAULT_AGENT_MEMORY` | Memory request for a new agent pod (empty leaves the request unset) | `512Mi` |
-| `DEFAULT_AGENT_CPU_LIMIT` | CPU limit for agent pods (empty disables the limit) | `1` |
+| `DEFAULT_AGENT_CPU_LIMIT` | CPU limit for agent pods (empty disables the limit) | `2` |
 | `DEFAULT_AGENT_MEMORY_LIMIT` | Memory limit for agent pods (empty disables the limit) | `2Gi` |
 | `DEFAULT_AGENT_EPHEMERAL_STORAGE` | Local-disk request for agent pods: the container's writable layer, `/tmp` and logs, not the workspace volume (empty leaves it unset) | empty |
 | `DEFAULT_AGENT_EPHEMERAL_STORAGE_LIMIT` | Local-disk limit for agent pods; a pod that writes more is evicted with that reason (empty leaves it unset) | empty |
@@ -187,8 +187,9 @@ The configured bootstrap administrator is created when missing and automatically
 | `LOCAL_BRIDGE_DOWNLOAD_URL` | Download link template for the EFP local bridge packages (`efp-bridge-{platform}.zip`) shown in Connectors → Local bridge; `{platform}` expands to `windows-amd64`, `windows-arm64`, `darwin-arm64`, `darwin-amd64`, `linux-amd64`, or `linux-arm64` (a URL without it hands one package to every system); empty serves `app/static/downloads/efp-bridge-{platform}.zip`, the zips built by `scripts/local-bridge/package.sh` in the tools repository | (empty) |
 | `LOCAL_BRIDGE_VERSION` | Version label shown next to that download | (empty) |
 | `LOCAL_BRIDGE_BROWSER_START_URL` | First tab of the EFP browser window whenever the bridge opens or reopens it: an absolute http(s) URL, or a path such as `/app` resolved against this Portal's origin; empty opens the Portal origin | (empty) |
-| `IDLE_AGENT_STOP_WORKER_ENABLED` | Automatically stop assistants with no recent user traffic | `true` |
-| `AGENT_IDLE_STOP_AFTER_SECONDS` | Idle time before an assistant is stopped | `259200` (3 days) |
+| `IDLE_AGENT_STOP_WORKER_ENABLED` | Automatically stop assistants that have had no traffic and no work in flight; a message sent to a stopped assistant starts it again | `true` |
+| `AGENT_IDLE_STOP_AFTER_SECONDS` | Idle time before an assistant is stopped (`0` switches idle stops off) | `3600` (1 hour) |
+| `AGENT_IDLE_STOP_UNVERIFIED_AFTER_SECONDS` | Idle time before an assistant is stopped when its runtime cannot say whether it is busy (an older runtime image, a pod that does not answer) | `259200` (3 days) |
 
 This table highlights commonly used settings. [app/config.py](app/config.py) is the complete source of defaults; the [Operations Guide](docs/OPERATIONS_GUIDE.md) explains deployment-specific settings, worker intervals, and credentials.
 

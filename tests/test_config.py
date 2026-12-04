@@ -203,10 +203,25 @@ def test_settings_agent_task_timeout_env_overrides(monkeypatch):
 
 def test_settings_agent_resource_defaults():
     settings = Settings()
-    assert settings.default_agent_cpu == "250m"
+    # A small CPU request (what a waiting assistant needs) under a limit that
+    # lets a busy one use what the node has free; memory is not overcommitted
+    # further than it was.
+    assert settings.default_agent_cpu == "100m"
     assert settings.default_agent_memory == "512Mi"
-    assert settings.default_agent_cpu_limit == "1"
+    assert settings.default_agent_cpu_limit == "2"
     assert settings.default_agent_memory_limit == "2Gi"
+
+
+def test_settings_idle_stop_defaults(monkeypatch):
+    settings = Settings()
+    assert settings.agent_idle_stop_after_seconds == 3600
+    assert settings.agent_idle_stop_unverified_after_seconds == 259200
+
+    monkeypatch.setenv("AGENT_IDLE_STOP_AFTER_SECONDS", "1800")
+    monkeypatch.setenv("AGENT_IDLE_STOP_UNVERIFIED_AFTER_SECONDS", "86400")
+    settings = Settings()
+    assert settings.agent_idle_stop_after_seconds == 1800
+    assert settings.agent_idle_stop_unverified_after_seconds == 86400
 
 
 def test_settings_agent_resource_env_accepts_empty_to_unset(monkeypatch):
