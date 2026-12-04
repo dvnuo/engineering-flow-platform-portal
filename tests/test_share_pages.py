@@ -89,7 +89,8 @@ def harness(monkeypatch):
     monkeypatch.setattr(web_module, "_session_user_access", lambda _request: viewer["value"])
 
     forwarded = []
-    runtime = {"status": 200, "payload": RUNTIME_SESSION, "raise": None, "file": (200, b"PNGDATA", "image/png", {"Content-Disposition": "inline; filename=\"error.png\""})}
+    # "answer", when set, answers a session read from its query: (status, payload).
+    runtime = {"status": 200, "payload": RUNTIME_SESSION, "raise": None, "answer": None, "file": (200, b"PNGDATA", "image/png", {"Content-Disposition": "inline; filename=\"error.png\""})}
 
     async def fake_forward(*, user, agent, method, subpath, query_items, body, headers=None, return_response_headers=False):
         forwarded.append({"user": user, "agent_id": agent.id, "method": method, "subpath": subpath, "query": list(query_items), "headers": return_response_headers})
@@ -97,8 +98,9 @@ def harness(monkeypatch):
             raise runtime["raise"]
         if subpath.startswith("api/files/"):
             return runtime["file"]
-        content = json.dumps(runtime["payload"]).encode("utf-8") if isinstance(runtime["payload"], dict) else runtime["payload"]
-        return runtime["status"], content, "application/json"
+        status, payload = runtime["answer"](dict(query_items)) if runtime["answer"] else (runtime["status"], runtime["payload"])
+        content = json.dumps(payload).encode("utf-8") if isinstance(payload, dict) else payload
+        return status, content, "application/json"
 
     monkeypatch.setattr(web_module, "_forward_runtime", fake_forward)
 
@@ -211,7 +213,86 @@ def test_data_reads_the_session_live_through_the_agent_context(harness):
     assert "system_prompt" not in response.text
     assert response.headers["cache-control"] == "no-store"
 
-    assert harness.forwarded == [{"user": None, "agent_id": harness.agent.id, "method": "GET", "subpath": "api/sessions/chat-1", "query": [], "headers": False}]
+    # The session is asked for the way the chat asks: what was said, without tool output.
+    assert harness.forwarded == [
+        {"user": None, "agent_id": harness.agent.id, "method": "GET", "subpath": "api/sessions/chat-1", "query": [("view", "transcript"), ("limit", "500")], "headers": False}
+    ]
+
+
+def _turn(number):
+    return [
+        {"id": f"u-{number}", "role": "user", "content": f"question {number}"},
+        {"id": f"a-{number}", "role": "assistant", "content": f"answer {number}"},
+    ]
+
+
+def _paged_session(harness, *, fail_before=None):
+    """A session of three turns that the runtime hands out one turn per page, newest first."""
+
+    pages = {
+        None: {"name": "Newest name", "metadata": {"last_runtime_status": "running"}, "messages": _turn(3), "page": {"has_more": True, "before": "u-3"}},
+        "u-3": {"name": "Older name", "metadata": {"last_runtime_status": "completed"}, "messages": _turn(2), "page": {"has_more": True, "before": "u-2"}},
+        "u-2": {"name": "Older name", "metadata": {"last_runtime_status": "completed"}, "messages": _turn(1), "page": {"has_more": False, "before": "u-1"}},
+    }
+
+    def answer(query):
+        before = query.get("before")
+        if fail_before is not None and before == fail_before[0]:
+            return fail_before[1], b'{"error": "Message not found", "code": "cursor_not_found"}'
+        return 200, pages[before]
+
+    harness.runtime["answer"] = answer
+
+
+def test_data_puts_the_pages_of_a_long_session_together_in_order(harness):
+    _paged_session(harness)
+    body = harness.client.get(f"/share/{harness.anyone.token}/data.json").json()
+    assert body["status"] == "ok"
+    assert [m["markdown"] for m in body["messages"]] == ["question 1", "answer 1", "question 2", "answer 2", "question 3", "answer 3"]
+    # The name and the run state are the newest page's: that is the session now.
+    assert body["title"] == "Newest name"
+    assert body["running"] is True
+    assert [call["query"] for call in harness.forwarded] == [
+        [("view", "transcript"), ("limit", "500")],
+        [("view", "transcript"), ("limit", "500"), ("before", "u-3")],
+        [("view", "transcript"), ("limit", "500"), ("before", "u-2")],
+    ]
+
+
+def test_data_stops_asking_for_pages_at_the_cap(harness, monkeypatch):
+    monkeypatch.setattr(harness.transcripts, "TRANSCRIPT_MAX_PAGES", 2)
+    _paged_session(harness)
+    body = harness.client.get(f"/share/{harness.anyone.token}/data.json").json()
+    assert [m["markdown"] for m in body["messages"]] == ["question 2", "answer 2", "question 3", "answer 3"]
+    assert len(harness.forwarded) == 2
+
+
+def test_a_page_that_went_away_mid_read_is_not_a_deleted_session(harness):
+    url = f"/share/{harness.anyone.token}/data.json"
+    _paged_session(harness)
+    assert harness.client.get(url).json()["message_count"] == 6
+
+    # The session changed between two pages: the cursor is gone. That is a
+    # read to repeat, never "the session was deleted" (which drops the copy).
+    harness.transcripts.clear_share_transcripts()
+    _paged_session(harness, fail_before=("u-3", 404))
+    body = harness.client.get(url).json()
+    assert body["status"] == "ok"
+    assert body["stored"] is True
+    assert body["stored_reason"] == "runtime_unreachable"
+    assert body["message_count"] == 6
+
+    # Gone on the first answer is the session itself.
+    harness.transcripts.clear_share_transcripts()
+    harness.runtime["answer"] = lambda _query: (404, b'{"error": "Session not found"}')
+    assert harness.client.get(url).json()["status"] == "session_missing"
+
+
+def test_data_reads_a_runtime_that_answers_with_the_whole_session(harness):
+    # An image from before the paged view ignores the query and has no "page".
+    body = harness.client.get(f"/share/{harness.anyone.token}/data.json").json()
+    assert body["message_count"] == 2
+    assert len(harness.forwarded) == 1
 
 
 def test_data_for_a_visitor_on_an_anyone_share(harness):

@@ -445,6 +445,7 @@ def test_every_module_that_reaches_a_runtime_sends_the_token():
             builds_runtime_urls.add(path.relative_to(REPO).as_posix())
     assert builds_runtime_urls == {
         "app/api/proxy.py",
+        "app/services/idle_agent_stop_worker.py",
         "app/services/proxy_service.py",
         "app/services/runtime_capability_sync_service.py",
         "app/services/task_dispatcher.py",

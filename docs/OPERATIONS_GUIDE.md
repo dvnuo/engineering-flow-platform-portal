@@ -563,9 +563,9 @@ Private business repositories used during an assistant task are checked out by t
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `DEFAULT_AGENT_CPU` | `250m` | New assistant CPU request; 250 millicores is one quarter of a core |
+| `DEFAULT_AGENT_CPU` | `100m` | New assistant CPU request; 100 millicores is one tenth of a core, what an assistant that waits needs |
 | `DEFAULT_AGENT_MEMORY` | `512Mi` | New assistant memory request |
-| `DEFAULT_AGENT_CPU_LIMIT` | `1` | Runtime CPU ceiling; empty disables this limit |
+| `DEFAULT_AGENT_CPU_LIMIT` | `2` | Runtime CPU ceiling; empty disables this limit |
 | `DEFAULT_AGENT_MEMORY_LIMIT` | `2Gi` | Runtime memory ceiling; exceeding it can cause OOMKilled |
 | `DEFAULT_AGENT_EPHEMERAL_STORAGE` | empty | Local-disk request (writable layer, `/tmp`, logs; not the workspace volume); empty leaves it unset |
 | `DEFAULT_AGENT_EPHEMERAL_STORAGE_LIMIT` | empty | Local-disk ceiling; a pod that writes more is evicted with that reason; empty leaves it unset |
@@ -583,6 +583,10 @@ Private business repositories used during an assistant task are checked out by t
 | `EFP_MOBILE_DEFAULT_NETWORK` | empty (public) | The network recordings use when neither the administrator's Default connectors (BrowserStack > Advanced > Network, which every member following the system default records with) nor the member's own BrowserStack connector chooses one: `private-managed` when the apps live on the private network (the member's computer then starts BrowserStack Local for each recording) |
 
 An empty CPU or memory request leaves that request unset. Set requests at or below their limits. Resource requests influence scheduling; they do not themselves reserve a separate machine for each assistant.
+
+The defaults are sized for assistants that wait most of the time and work in bursts. The request is what the scheduler sets aside whether or not the assistant is doing anything; a node counts as full when the requests on it add up, however little its pods use. A waiting runtime uses almost no CPU, and CPU can be shared, so the CPU request is small and the CPU limit is twenty times that: a build or a test run uses the cores the node has free, and when several assistants are busy at once each gets a share in proportion to its request (equal shares, with equal requests) instead of being throttled at one core while the node idles. Memory is different: a pod cannot be made to give memory back, so a node that hands out more than it has evicts pods. The memory request therefore stays at what a working runtime holds, and the memory limit is left where it was; raise `DEFAULT_AGENT_MEMORY_LIMIT` when builds are stopped at the limit and the nodes have the memory (see the readings below). Idle assistants are stopped after an hour (Background workers below), which frees both what they requested and what they held.
+
+A changed request default applies to assistants created afterwards: each assistant stores the requests it was created with. Limits are deployment-wide and apply to every assistant the next time it starts.
 
 #### Reading an assistant's resources
 
@@ -706,7 +710,16 @@ Workers run inside the Portal process and start at application startup. They are
 
 The corresponding interval/batch variables are named `DELEGATION_RULES_WORKER_INTERVAL_SECONDS`, `DELEGATION_RULE_LOCK_LEASE_SECONDS`, `AGENT_TASK_RECONCILE_WORKER_INITIAL_DELAY_SECONDS`, `AGENT_TASK_RECONCILE_WORKER_INTERVAL_SECONDS`, `AGENT_TASK_RECONCILE_WORKER_BATCH_SIZE`, `IDLE_AGENT_STOP_WORKER_INITIAL_DELAY_SECONDS`, `IDLE_AGENT_STOP_WORKER_INTERVAL_SECONDS`, and `IDLE_AGENT_STOP_WORKER_BATCH_SIZE`.
 
-`AGENT_IDLE_STOP_AFTER_SECONDS` defaults to 259200, or three days. Assistants with active tasks are skipped; eligible idle assistants are scaled to zero and later started manually. The audit action is `auto_stop_agent`. A stopped assistant after several quiet days may therefore be expected behavior rather than a crash.
+`AGENT_IDLE_STOP_AFTER_SECONDS` defaults to 3600, one hour. An idle assistant is scaled to zero; a message sent to it starts it again (the chat says so and sends the message once the runtime is ready), and the Start action does the same. A stopped assistant after a quiet hour is therefore expected behavior rather than a crash. The audit action is `auto_stop_agent`; its details say `runtime_confirmed: true` when the runtime itself reported nothing in flight.
+
+Idle is checked from both sides, because neither sees everything. The Portal knows the traffic to an assistant (`agents.last_activity_at`, set by the proxy on any use) and the tasks it dispatched. The runtime knows its work: before a stop the worker asks `GET /api/runtime/activity` and leaves the assistant alone while a chat run or a task is in flight, however long ago the member closed the browser; once the work has ended, the hour counts from that moment. These assistants are never stopped for being idle:
+
+- one with an active Portal task;
+- one that an enabled delegation rule dispatches to: a rule fires when its source changes, and a dispatch does not start a stopped assistant.
+
+A runtime that cannot answer the question (an image from before it existed, which answers 404, or a pod that does not respond within 5 seconds) may be in the middle of something the Portal cannot see. Such an assistant is stopped only after `AGENT_IDLE_STOP_UNVERIFIED_AFTER_SECONDS` without traffic (default 259200, three days, the threshold every assistant had before), and its runtime is asked again an hour later. Right after an upgrade every running assistant is in this group until it restarts on the new runtime image. One pass asks at most `IDLE_AGENT_STOP_WORKER_BATCH_SIZE` runtimes, the assistants idle for longest first. `AGENT_IDLE_STOP_AFTER_SECONDS=0` switches idle stops off.
+
+What a stop costs is one cold start for whoever comes back: the pod is scheduled, the runtime boots and the readiness probe (every 3 seconds) reports it. Nothing stored is lost; a turn waiting on a question card is picked up again. A process an assistant left running in its pod (a dev server it started for a preview) ends with the pod.
 
 Runtime task polling defaults to a 3600-second timeout and a one-second interval (`AGENT_TASK_RUNTIME_POLL_TIMEOUT_SECONDS`, `AGENT_TASK_RUNTIME_POLL_INTERVAL_SECONDS`). Reconciliation also uses bounded status-response size and missing/unreachable grace periods; consult [config.py](../app/config.py) before changing `AGENT_TASK_RUNTIME_STATUS_MAX_BYTES`, `AGENT_TASK_RUNTIME_MISSING_STALE_AFTER_SECONDS`, or `AGENT_TASK_RUNTIME_UNREACHABLE_STALE_AFTER_SECONDS`.
 

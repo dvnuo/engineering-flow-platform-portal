@@ -1268,12 +1268,15 @@ class K8sService:
         from kubernetes import client
 
         # The runtime exposes GET /ready on :8000, returning 200 only after
-        # the boot-time profile projection succeeded.
+        # the boot-time profile projection succeeded. Asked every 3 seconds: a
+        # member who sent a message to a stopped assistant is waiting for this
+        # answer, and a 10 second period added up to 10 seconds to every
+        # start. The pod still has 10 minutes to become ready (200 x 3 s).
         return client.V1Probe(
             http_get=client.V1HTTPGetAction(path="/ready", port=8000),
             initial_delay_seconds=5,
-            period_seconds=10,
-            failure_threshold=60,
+            period_seconds=3,
+            failure_threshold=200,
         )
 
     def _build_agent_container_resources(self, agent):

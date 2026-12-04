@@ -54,6 +54,12 @@ SYNC_BEFORE_STOP_CONCURRENCY = 4
 # name, within seconds of each other; one read a moment later covers them.
 SYNC_AFTER_PUBLISH_DELAY_SECONDS = 2.0
 
+# The session is read the way a chat page reads it (what was said, without
+# tool output), in pages of whole turns from its end back to its start. A
+# runtime image from before that view answers with the whole session at once.
+TRANSCRIPT_PAGE_MESSAGES = 500
+TRANSCRIPT_MAX_PAGES = 40
+
 STATUS_OK = "ok"
 STATUS_ASSISTANT_STOPPED = "assistant_stopped"
 STATUS_SESSION_MISSING = "session_missing"
@@ -193,17 +199,58 @@ async def _read_and_keep(share, agent, forward: Forwarder) -> tuple[dict[str, An
     return _stored_copy(share, live["status"]) or live, False
 
 
+async def _fetch_session(share, agent, forward: Forwarder) -> tuple[int, Any, Optional[dict[str, Any]]]:
+    """The session's transcript, every page of it: ``(status, body of a refusal, payload)``.
+
+    The payload is the newest page's answer with ``messages`` holding all
+    pages in order; None when the runtime did not answer with JSON.
+    """
+
+    subpath = f"api/sessions/{quote(share.session_id, safe='')}"
+    payload: Optional[dict[str, Any]] = None
+    before = ""
+    for _ in range(TRANSCRIPT_MAX_PAGES):
+        query_items = [("view", "transcript"), ("limit", str(TRANSCRIPT_PAGE_MESSAGES))]
+        if before:
+            query_items.append(("before", before))
+        status_code, content, _content_type = await forward(
+            user=None,
+            agent=agent,
+            method="GET",
+            subpath=subpath,
+            query_items=query_items,
+            body=None,
+        )
+        if status_code >= 400:
+            # Only the first answer says the session is gone. Later a 404 is
+            # a page whose cursor went away because the session changed while
+            # it was being read: the next read gets it whole.
+            return (status_code if payload is None else 502), content, None
+        try:
+            page_payload = json.loads(content.decode("utf-8"))
+        except (AttributeError, TypeError, ValueError):
+            return 200, content, None
+        if not isinstance(page_payload, dict):
+            page_payload = {}
+        page_messages = page_payload.get("messages") if isinstance(page_payload.get("messages"), list) else []
+        if payload is None:
+            payload = page_payload
+            payload["messages"] = list(page_messages)
+        else:
+            payload["messages"] = list(page_messages) + payload["messages"]
+        page = page_payload.get("page")
+        if not (isinstance(page, dict) and page.get("has_more") and page.get("before")):
+            break
+        before = str(page["before"])
+    else:
+        logger.info("Shared session %s: transcript cut at %s pages", share.token, TRANSCRIPT_MAX_PAGES)
+    return 200, None, payload
+
+
 async def _read_transcript(share, agent, forward: Forwarder) -> dict[str, Any]:
     try:
-        status_code, content, _content_type = await asyncio.wait_for(
-            forward(
-                user=None,
-                agent=agent,
-                method="GET",
-                subpath=f"api/sessions/{quote(share.session_id, safe='')}",
-                query_items=[],
-                body=None,
-            ),
+        status_code, content, payload = await asyncio.wait_for(
+            _fetch_session(share, agent, forward),
             timeout=LIVE_READ_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
@@ -221,13 +268,9 @@ async def _read_transcript(share, agent, forward: Forwarder) -> dict[str, Any]:
         logger.info("Shared session %s: runtime answered %s: %s", share.token, status_code, (content or b"")[:300])
         return _unavailable(STATUS_RUNTIME_UNREACHABLE, RUNTIME_UNREACHABLE_MESSAGE)
 
-    try:
-        payload = json.loads(content.decode("utf-8"))
-    except (TypeError, ValueError, json.JSONDecodeError):
+    if payload is None:
         logger.info("Shared session %s: runtime answer was not JSON", share.token)
         return _unavailable(STATUS_RUNTIME_UNREACHABLE, RUNTIME_UNREACHABLE_MESSAGE)
-    if not isinstance(payload, dict):
-        payload = {}
 
     messages = project_shared_transcript(payload, assistant_name=str(getattr(agent, "name", "") or ""))
     name = payload.get("name")
