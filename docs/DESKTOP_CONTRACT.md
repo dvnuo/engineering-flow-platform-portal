@@ -8,7 +8,7 @@ This document says what the two sides expect of each other. Portal code: `app/de
 `app/api/desktop.py` (the API), `app/services/desktop/` (sign-in, tokens, the tools' configuration, the downloads).
 
 The Portal's desktop side exists only where the deployment has tools for the app (`EFP_DESKTOP_TOOLS_DIR`, §6).
-Without it every address below answers **404**, which the app reports as "this Portal has no desktop support yet".
+Without one every address below answers **404**, which the app reports as "this Portal has no desktop support yet".
 
 The app only reads. Nothing here changes a member's settings.
 
@@ -148,13 +148,20 @@ proxy settings.
 `EFP_DESKTOP_TOOLS_DIR` names a directory of Windows builds, one file per tool: `<tool>.exe`, or `<tool>.zip` for a
 tool that is a folder (the app unpacks it and runs `<tool>.exe` inside, wherever it is in the archive). The Portal
 offers the files it finds there under the names in `app/services/desktop/catalogue.py` and ignores any other. A file
-replaced in place is offered with its new hash at the next request; nothing needs a restart.
+replaced in place is offered with its new hash at the next request; nothing needs a restart. A directory that is
+empty, missing, or holds none of those names is a Portal without a desktop side.
+
+The image has the directory at `/opt/efp-desktop-tools`, and `scripts/prepare-desktop-tools.sh` fills it before the
+image is built: it builds the connectors' own tools for Windows from the tools repository and takes the others
+(`kubectl`, the AWS CLI, the sign-in helpers) from files the build gives it. [desktop-tools/README.md](../desktop-tools/README.md)
+has the details. An image built without the script has no desktop side. The same script fills any other directory
+(`--out`), for a deployment that keeps the tools on a volume.
 
 ## 7. Adding a connector
 
 1. Its tool's name and one-line description in `TOOL_SPECS`, and the connector in `CONNECTOR_TOOLS`
    (`app/services/desktop/catalogue.py`).
 2. Its section in `app/services/desktop/tools_config.py`, as the runtime renders it.
-3. The file in the tools directory.
+3. The tool in `scripts/prepare-desktop-tools.sh`: among the ones it builds, or among the ones it is given.
 
 The desktop app needs no change for a new connector or a rebuilt tool.

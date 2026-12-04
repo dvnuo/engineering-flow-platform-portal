@@ -261,7 +261,9 @@ class Settings(BaseSettings):
     appium_inspector_dir: str = Field(default="", validation_alias="EFP_APPIUM_INSPECTOR_DIR")
     # Directory of the Windows tools the desktop app downloads: <tool>.exe, or
     # <tool>.zip for a tool that is a folder (app/services/desktop/catalogue.py).
-    # Empty turns the Portal's desktop side off: its pages and its API answer 404.
+    # Empty, or a directory with no tool in it, turns the Portal's desktop side
+    # off: its pages and its API answer 404. The image sets it to the directory
+    # scripts/prepare-desktop-tools.sh fills before the build.
     desktop_tools_dir: str = Field(default="", validation_alias="EFP_DESKTOP_TOOLS_DIR")
     # The network recordings use when a member's BrowserStack connector does
     # not say: "" (public), "private-managed" (start BrowserStack Local on

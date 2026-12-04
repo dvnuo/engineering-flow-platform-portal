@@ -7,14 +7,17 @@ The programs are Windows builds that the deployment puts in one directory
 how big each is and what its SHA-256 is, so the app can tell a finished
 download from a broken one and a new build from the one it has.
 
-Without that directory the Portal has nothing for the desktop app, and every
-desktop address answers 404.
+Without that directory, or with no tool in it, the Portal has nothing for the
+desktop app, and every desktop address answers 404. An image built without
+``scripts/prepare-desktop-tools.sh`` is such a Portal: it has the directory
+and nothing in it.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+import os
 from pathlib import Path
 import threading
 from typing import Optional
@@ -80,7 +83,15 @@ def tools_dir() -> Optional[Path]:
 
 
 def desktop_enabled() -> bool:
-    return tools_dir() is not None
+    """Whether the deployment has anything for the desktop app: one tool is enough."""
+    base = tools_dir()
+    if base is None:
+        return False
+    try:
+        present = {entry.name for entry in os.scandir(base)}
+    except OSError:
+        return False
+    return any(f"{spec.name}{suffix}" in present for spec in TOOL_SPECS for suffix in (".exe", ".zip"))
 
 
 def tool_spec(name: str) -> Optional[ToolSpec]:
