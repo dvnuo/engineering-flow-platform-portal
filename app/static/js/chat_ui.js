@@ -2624,6 +2624,29 @@ function questionAnswerFromMessage(message) {
   return pairs.length ? { pairs, message } : null;
 }
 
+/**
+ * The compaction a history message records, if it is one.
+ *
+ * The runtime stores a compaction as a system message carrying the summary
+ * the assistant has worked from since. A boundary leaves every earlier
+ * message in the session, so the transcript above it is whole. A summary
+ * written by the older compaction stands where messages were removed.
+ */
+function compactionFromMessage(message) {
+  if (!message || typeof message !== "object") return null;
+  const parts = Array.isArray(message.parts) ? message.parts : [];
+  const compaction = parts.map((part) => part?.compaction).find((value) => value && typeof value === "object") || null;
+  if (!compaction && message.type !== "compaction_summary") return null;
+  const details = compaction?.metadata && typeof compaction.metadata === "object" ? compaction.metadata : {};
+  const messageMetadata = message.metadata && typeof message.metadata === "object" ? message.metadata : {};
+  return {
+    summary: String(compaction?.summary || message.content || "").trim(),
+    boundary: details.boundary === true || messageMetadata.compaction_boundary === true,
+    auto: compaction ? compaction.auto === true : messageMetadata.auto === true,
+    message,
+  };
+}
+
 function groupSessionMessagesForDisplay(messages = []) {
   const entries = [];
   let currentAssistantGroup = null;
@@ -2631,6 +2654,14 @@ function groupSessionMessagesForDisplay(messages = []) {
 
   messages.forEach((message, index) => {
     if (!message || typeof message !== "object") return;
+    const compacted = typeof compactionFromMessage === "function" ? compactionFromMessage(message) : null;
+    if (compacted) {
+      // What the assistant says next was written from the summary, so it
+      // starts a bubble of its own under the divider.
+      currentAssistantGroup = null;
+      entries.push({ type: "compaction", ...compacted });
+      return;
+    }
     const answered = questionAnswerFromMessage(message);
     if (answered) {
       // An answer ends the assistant's turn the same way a message does: what
@@ -13145,7 +13176,7 @@ function renderContextUsagePanel(snapshot) {
           ${t("Compact conversation")}
         </button>
         ${compactReason ? `<div class="portal-panel-note">${safe(compactReason)}</div>` : ""}
-        <div class="portal-panel-note">${t("Compact replaces older visible turns with a summary. A recovery checkpoint is created first.")}</div>
+        <div class="portal-panel-note">${t("The assistant continues from a summary of the earlier conversation. Your messages stay in the transcript.")}</div>
       </div>
     </div>
   `, "context");
@@ -13264,7 +13295,7 @@ async function compactCurrentConversation() {
   if (!guardNoActiveChatRequestForAgent(agentId, "compact this conversation")) return;
   const confirmed = await showConfirm({
     title: t("Compact conversation"),
-    message: t("Older visible turns will be replaced by a summary. A recovery checkpoint is created first."),
+    message: t("The assistant will continue from a summary of the earlier conversation. Nothing is removed from the transcript."),
     confirmText: t("Compact"),
     cancelText: t("Cancel"),
   });
@@ -13282,12 +13313,20 @@ async function compactCurrentConversation() {
     const beforePercent = contextUsagePercent(result?.before);
     const afterSnapshot = result?.after && typeof result.after === "object" ? result.after : null;
     if (afterSnapshot) chatState.contextUsage = afterSnapshot;
-    await loadSessionForAgent(agentId, sessionId, { render: agentId === state.selectedAgentId, force: true });
+    // A runtime that predates boundaries does not say; it always compacted.
+    const compacted = result?.compacted !== false;
+    if (compacted) {
+      await loadSessionForAgent(agentId, sessionId, { render: agentId === state.selectedAgentId, force: true });
+    }
     const refreshed = await refreshContextUsageForAgent(agentId, sessionId, { renderPanel: true, silent: false });
     const afterPercent = contextUsagePercent(refreshed || afterSnapshot);
-    showToast(beforePercent != null && afterPercent != null
-      ? t("Conversation compacted ({before}% → {after}%)", { before: beforePercent, after: afterPercent })
-      : t("Conversation compacted"));
+    if (!compacted) {
+      showToast(t("This conversation is too short to compact"));
+    } else {
+      showToast(beforePercent != null && afterPercent != null
+        ? t("Conversation compacted ({before}% → {after}%)", { before: beforePercent, after: afterPercent })
+        : t("Conversation compacted"));
+    }
   } catch (error) {
     setToolPanel(t("Context"), `<div class="portal-inline-state is-error">${t("Compact failed: {error}", { error: safe(error?.message || error) })}</div>`, "context");
     showToast(t("Compact failed"));
@@ -14124,6 +14163,94 @@ function appendQuestionAnswerRows(list, pairs, { messageId = "", provisional = f
   list.appendChild(row);
 }
 
+// Whether the messages an older "Compact conversation" removed can be put
+// back: the runtime kept a checkpoint of the session from before it.
+function compactedHistoryIsRestorable(metadata = {}) {
+  const checkpointId = metadata && typeof metadata === "object" ? metadata.last_manual_compact_checkpoint_id : "";
+  return Boolean(String(checkpointId || "").trim()) && canWriteAgent(getSelectedAgent());
+}
+
+/**
+ * The line a compaction leaves in the transcript, with its summary behind it.
+ *
+ * It says where the assistant's own reading of the conversation now starts.
+ * Above a boundary every message is still there; the line is only a marker.
+ * Above a summary of the older kind the messages are gone from the session,
+ * and the line offers to put them back when that is possible.
+ */
+function buildCompactionDividerNode(entry, { restorable = false } = {}) {
+  const row = document.createElement("div");
+  row.className = "portal-compaction-divider";
+  row.dataset.compactionKind = entry.boundary ? "boundary" : "rewrite";
+  if (entry.message?.id) row.dataset.messageId = entry.message.id;
+
+  const details = document.createElement("details");
+  details.className = "portal-compaction-details";
+  const label = document.createElement("summary");
+  label.className = "portal-compaction-label";
+  const title = entry.boundary
+    ? t("Earlier conversation summarized")
+    : t("Earlier messages replaced by a summary");
+  label.innerHTML = `<span class="portal-compaction-line" aria-hidden="true"></span><span class="portal-compaction-title"><i data-lucide="fold-vertical" class="w-3.5 h-3.5" aria-hidden="true"></i><span>${safe(title)}</span><i data-lucide="chevron-down" class="w-3.5 h-3.5 portal-compaction-chevron" aria-hidden="true"></i></span><span class="portal-compaction-line" aria-hidden="true"></span>`;
+  details.appendChild(label);
+
+  const body = document.createElement("div");
+  body.className = "portal-compaction-body";
+  const note = document.createElement("div");
+  note.className = "portal-panel-note";
+  note.textContent = entry.boundary
+    ? t("From here on the assistant works from this summary and the messages below it. The messages above are unchanged.")
+    : t("An earlier compaction removed the messages before this point. The assistant works from this summary.");
+  body.appendChild(note);
+  if (entry.summary) {
+    const summary = document.createElement("div");
+    summary.className = "message-markdown md-render portal-compaction-summary";
+    summary.dataset.md = entry.summary;
+    body.appendChild(summary);
+  }
+  details.appendChild(body);
+  row.appendChild(details);
+
+  if (restorable) {
+    const actions = document.createElement("div");
+    actions.className = "portal-compaction-actions";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "toolbar-secondary-btn portal-compaction-restore";
+    button.textContent = t("Restore earlier messages");
+    button.addEventListener("click", () => restoreCompactedHistory(button));
+    actions.appendChild(button);
+    row.appendChild(actions);
+  }
+  if (typeof renderIcons === "function") renderIcons(row);
+  return row;
+}
+
+async function restoreCompactedHistory(button = null) {
+  const agentId = state.selectedAgentId;
+  const sessionId = currentSessionIdForSelectedAgent();
+  if (!agentId || !sessionId) return;
+  if (!guardNoActiveChatRequestForAgent(agentId, "restore earlier messages")) return;
+  const release = button && typeof window !== "undefined" && typeof window.portalBusyButton === "function"
+    ? window.portalBusyButton(button, t("Restoring…"))
+    : null;
+  try {
+    const result = await agentApiFor(
+      agentId,
+      `/api/sessions/${encodeURIComponent(sessionId)}/history/restore`,
+      { method: "POST", body: "{}" },
+    );
+    const count = Number(result?.restored_message_count) || 0;
+    await loadSessionForAgent(agentId, sessionId, { render: agentId === state.selectedAgentId, force: true });
+    showToast(count > 0
+      ? tn(count, "1 earlier message restored", "{n} earlier messages restored")
+      : t("There were no earlier messages to restore"));
+  } catch (error) {
+    if (typeof release === "function") release();
+    showToast(t("Could not restore earlier messages: {error}", { error: error?.message || error }));
+  }
+}
+
 function renderChatHistory(messages, metadata = {}) {
   if (!dom.messageList) return;
   if (!messages.length) { clearMessageListToWelcome(); return; }
@@ -14175,6 +14302,14 @@ function renderChatHistory(messages, metadata = {}) {
     }
     if (entry.type === "question_answer") {
       appendQuestionAnswerRows(dom.messageList, entry.pairs, { messageId: entry.message?.id || "" });
+      return;
+    }
+    if (entry.type === "compaction") {
+      if (typeof buildCompactionDividerNode === "function") {
+        dom.messageList.appendChild(buildCompactionDividerNode(entry, {
+          restorable: !entry.boundary && compactedHistoryIsRestorable(metadata),
+        }));
+      }
       return;
     }
     if (entry.type === "assistant_group") {
