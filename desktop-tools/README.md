@@ -1,0 +1,60 @@
+# desktop-tools
+
+The Windows programs the desktop app downloads from this Portal, one file per
+tool: `<tool>.exe`, or `<tool>.zip` for a tool that is a folder
+([Desktop Contract](../docs/DESKTOP_CONTRACT.md), section 6). Only this README
+is in the repository; the programs are put here before the image is built:
+
+```bash
+scripts/prepare-desktop-tools.sh
+docker build -t efp-portal .
+```
+
+The Dockerfile copies this directory to `/opt/efp-desktop-tools` and points
+`EFP_DESKTOP_TOOLS_DIR` at it. An image built without the script holds no
+tool, and its Portal has no desktop side: the pages and the API answer 404.
+
+## What the script puts here
+
+**The connectors' own tools** (`jira`, `confluence`, `jenkins`, `nexus`,
+`splunk`, `pgsql`, `heet`, `aws-auth`) are built for Windows from the
+`engineering-flow-platform-tools` repository, which the script takes from
+`EFP_TOOLS_REPO_DIR`, from a checkout next to this one, or from a fresh clone.
+The build machine needs Go, and read access to that repository when it has to
+be cloned. Nothing of the build's place or time goes into a program, so a tool
+that did not change keeps its hash, and no desktop app downloads it again.
+
+**The other tools** are not built here. Give each as a Windows file; one that
+is left out is simply not offered:
+
+| Variable | Tool | What to give |
+|---|---|---|
+| `DESKTOP_KUBECTL_SOURCE` | `kubectl` | `kubectl.exe` of the release that matches the clusters (within one minor version) |
+| `DESKTOP_AWS_CLI_SOURCE` | `aws` | the AWS CLI's folder, the one that holds `aws.exe`, or a zip of it |
+| `DESKTOP_ADFS_ASSUME_SOURCE` | `adfs-assume` | `adfs-assume.exe`, when `aws-auth` signs in with the `adfs-assume` provider |
+| `DESKTOP_SAML2AWS_SOURCE` | `saml2aws` | `saml2aws.exe`, when `aws-auth` signs in with the `saml2aws` provider |
+
+An `.exe` is offered as `<tool>.exe`. A folder or a `.zip` is offered as
+`<tool>.zip` and must hold `<tool>.exe` somewhere in it; packing and checking
+one needs Python. The script refuses a file that is not a Windows program,
+such as the Linux binary of the same name that the runtime image is built with.
+
+The AWS CLI for Windows comes as an installer. Its folder is what an
+administrative install unpacks, for example
+`msiexec /a AWSCLIV2.msi /qn TARGETDIR=C:\awscli` on a Windows machine, which
+leaves the folder at `C:\awscli\Amazon\AWSCLIV2`.
+
+```bash
+EFP_TOOLS_REPO_DIR=../engineering-flow-platform-tools \
+DESKTOP_KUBECTL_SOURCE=/downloads/kubectl.exe \
+DESKTOP_AWS_CLI_SOURCE=/downloads/AWSCLIV2 \
+DESKTOP_SAML2AWS_SOURCE=/downloads/saml2aws.exe \
+scripts/prepare-desktop-tools.sh
+```
+
+## Without a new image
+
+`EFP_DESKTOP_TOOLS_DIR` may name any directory the Portal can read, a mounted
+volume for example. `scripts/prepare-desktop-tools.sh --out <directory>` fills
+it the same way. Each file is put in place whole, and the Portal offers a
+replaced tool with its new hash at the next request, without a restart.

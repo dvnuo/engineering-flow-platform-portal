@@ -7,3 +7,6 @@ portal.db
 .coverage
 .coverage.*
 htmlcov/
+# Built by scripts/prepare-desktop-tools.sh before the image build.
+desktop-tools/*
+!desktop-tools/README.md

@@ -1,0 +1,2 @@
+# Shell scripts run where the image is built, which is not Windows.
+*.sh text eol=lf

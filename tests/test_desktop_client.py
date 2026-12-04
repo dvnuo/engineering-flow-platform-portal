@@ -4,6 +4,7 @@ import base64
 from datetime import datetime, timedelta
 import hashlib
 import json
+from pathlib import Path
 import re
 from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, urlsplit
@@ -168,6 +169,29 @@ def test_everything_answers_404_without_a_tools_directory(harness, monkeypatch):
     assert harness.client.get("/api/desktop/profile", headers=_bearer(token)).status_code == 404
     assert harness.client.get("/api/desktop/tools/jira", headers=_bearer(token)).status_code == 404
     # The account menu has no link to a page that is not there.
+    assert catalogue.desktop_enabled() is False
+
+
+def test_a_tools_directory_with_no_tool_in_it_is_no_desktop_side(harness, monkeypatch, tmp_path):
+    # An image built without scripts/prepare-desktop-tools.sh: the directory and its README, no tool.
+    token = _sign_in(harness, harness.alice)
+    bare = tmp_path / "image-without-tools"
+    bare.mkdir()
+    (bare / "README.md").write_text("only the README")
+    (bare / "rogue.exe").write_bytes(b"MZ not a tool the Portal knows")
+    monkeypatch.setattr(get_settings(), "desktop_tools_dir", str(bare))
+    _as(harness, harness.alice)
+    assert catalogue.desktop_enabled() is False
+    assert harness.client.get("/desktop/authorize", params=ASK).status_code == 404
+    assert harness.client.get("/api/desktop/profile", headers=_bearer(token)).status_code == 404
+    assert harness.web.templates.env.globals["desktop_enabled"]() is False
+
+    # One tool is enough, a helper or a folder included.
+    (bare / "saml2aws.zip").write_bytes(AWS_ZIP)
+    assert catalogue.desktop_enabled() is True
+    assert harness.client.get("/api/desktop/profile", headers=_bearer(token)).status_code == 200
+
+    monkeypatch.setattr(get_settings(), "desktop_tools_dir", str(tmp_path / "not-there"))
     assert catalogue.desktop_enabled() is False
 
 
@@ -644,6 +668,34 @@ def test_a_download_is_the_file_and_only_a_known_tool(harness):
     for name in ("rogue", "kubectl", "jira.exe", "..%2Fsecret.txt", "%2e%2e%2fsecret.txt", "JIRA"):
         assert harness.client.get(f"/api/desktop/tools/{name}", headers=_bearer(token)).status_code == 404, name
     assert harness.client.get("/api/desktop/tools/jira").status_code == 401
+
+
+def test_the_image_is_built_with_the_tools_the_catalogue_names():
+    root = Path(__file__).resolve().parents[1]
+    script = (root / "scripts" / "prepare-desktop-tools.sh").read_text(encoding="utf-8")
+    # A shell script with Windows line ends does not run where the image is built.
+    assert "\r" not in script
+    assert "*.sh text eol=lf" in (root / ".gitattributes").read_text(encoding="utf-8")
+
+    def listed(name):
+        found = re.search(rf'^{name}="([^"]*)"$', script, re.MULTILINE)
+        assert found, name
+        return found.group(1).split()
+
+    built, provided = listed("BUILT_TOOLS"), listed("PROVIDED_TOOLS")
+    assert not set(built) & set(provided)
+    assert sorted(built + provided) == sorted(spec.name for spec in catalogue.TOOL_SPECS)
+    # Every tool the script is given has a source to be given from.
+    for name in provided:
+        assert re.search(rf"^    {re.escape(name)}\) printf '%s' \"\$\{{DESKTOP_[A-Z0-9_]+_SOURCE:-\}}\" ;;$", script, re.MULTILINE), name
+
+    dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
+    assert "COPY desktop-tools/ /opt/efp-desktop-tools/" in dockerfile
+    assert "ENV EFP_DESKTOP_TOOLS_DIR=/opt/efp-desktop-tools" in dockerfile
+    # The directory is in the repository, or the image would not build; what the script puts there is not.
+    assert (root / "desktop-tools" / "README.md").is_file()
+    ignored = (root / ".gitignore").read_text(encoding="utf-8").split()
+    assert "desktop-tools/*" in ignored and "!desktop-tools/README.md" in ignored
 
 
 # --- the computers signed in ---------------------------------------------------------------
