@@ -83,9 +83,9 @@ scripts/prepare-desktop-tools.sh
 ## The app itself
 
 `DESKTOP_APP_SOURCE` names `efp-desktop.exe` as the desktop app's own build
-made it. The Portal then offers the app: members download it from the
-EFP Desktop computers page, and an installed app finds a newer one there and
-updates to it. Next to the program the script expects
+made it. The Portal then offers the app: anyone who can reach the Portal
+downloads it from `/desktop/download`, and an installed app finds a newer one
+there and updates to it. Next to the program the script expects
 `efp-desktop.release.json`, the statement that build signed (the version, the
 size, the hash, the signature); `DESKTOP_APP_RELEASE` names it when it is
 somewhere else. A statement that does not describe the program stops the run.

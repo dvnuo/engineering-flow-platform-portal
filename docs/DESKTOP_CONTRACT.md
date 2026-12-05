@@ -4,8 +4,13 @@ Status: v1. The desktop app runs a member's assistants on the member's own compu
 connectors run there too, on that computer's network, and the Portal is where they come from: the member signs the
 app in, and the app then reads that member's connector settings in the shape the tools take, and downloads the tools.
 
+The app is of use without a sign-in too, so anyone who can reach the Portal gets it from `/desktop/download`
+(§8). What a member adds by signing in is their connectors and tools (§3), the assistant types with their
+instructions and skills (§3.3, §10), and a look at their apps and tasks (§11).
+
 This document says what the two sides expect of each other. Portal code: `app/desktop_pages.py` (the pages),
-`app/api/desktop.py` (the API), `app/services/desktop/` (sign-in, tokens, the tools' configuration, the downloads).
+`app/api/desktop.py` (the API), `app/services/desktop/` (sign-in, tokens, the tools' configuration, the downloads,
+the kits).
 
 The Portal's desktop side exists only where the deployment has tools for the app: built into its image
 (`EFP_DESKTOP_TOOLS_DIR`, §6) or pulled from their GitHub release (§9). Without one every address below answers
@@ -99,6 +104,9 @@ a Mac's tools; the connectors are the same for every platform.
   ],
   "tools": [
     {"name": "jira", "about": "…", "hidden": false, "config": true, "size": 16248832, "sha256": "…", "archive": "", "entry": "", "url": "/api/desktop/tools/jira"}
+  ],
+  "assistant_types": [
+    {"id": "…", "name": "Dev", "description": "For work on code.", "icon": "code"}
   ]
 }
 ```
@@ -139,6 +147,14 @@ proxy settings.
 | `entry` | The program inside an archive; empty means `<name>.exe` on Windows and `<name>` on a Mac. |
 | `url` | Where to fetch it, with the platform the profile was asked for. Always on the Portal; the app sends its token nowhere else. |
 
+### 3.3 Assistant types
+
+The assistant types in use on the Portal (Administration → Assistant types), in the Portal's own order. A member
+starts an agent on their computer from one, and the app then fetches that type's instructions and skills (§10).
+`id` is what that address takes; `name`, `description` and `icon` are as the administrator wrote them. The
+branches behind a type are the Portal's business and are not sent. An app that knows nothing of assistant types
+ignores the field.
+
 ## 4. Downloads
 
 `GET /api/desktop/tools/{name}` → the file's bytes, for Windows; `?platform=darwin-arm64` for a Mac. Only the names
@@ -146,7 +162,10 @@ the profile lists exist; any other is `404`.
 
 ## 5. What the Portal promises, and what it does not
 
-- A desktop token reads its own member's settings and nothing else, and changes nothing.
+- A desktop token reads its own member's settings, the assistant types and their kits (§10), and the lists of
+  that member's own apps and tasks (§11). It changes nothing.
+- A kit is the same for every member: whoever may sign in on the Portal may read the instructions and skills of
+  every assistant type in use, as their hosted assistants do.
 - The profile carries credentials, the group's and the platform's defaults included: whoever may sign in on the
   Portal may hold them on their computer. They are not written to the Portal's logs.
 - Removing a computer stops the Portal answering it. What the computer already holds stays on it until its app next
@@ -195,9 +214,10 @@ The desktop app needs no change for a new connector or a rebuilt tool.
 
 ## 8. The app itself
 
-The Portal is also where the app comes from: a member downloads it there the first time, and an installed app finds
-a newer build there and updates to it. Neither address needs a sign-in, so that an app which can no longer sign in
-still finds the build that can.
+The Portal is also where the app comes from: `/desktop/download` offers it to anyone who can reach the Portal,
+and an installed app finds a newer build here and updates to it. Neither the page nor the two addresses below
+need a sign-in: the app is of use without an account on the Portal, and an app which can no longer sign in still
+finds the build that can. The page is there as soon as the deployment has a build of the app or a tool (§6).
 
 `GET /api/desktop/release` → `200`, never cached; `404` when the deployment offers no build for the platform.
 That is the Windows build; `?platform=darwin-arm64` asks for a Mac's:
@@ -215,8 +235,9 @@ That is the Windows build; `?platform=darwin-arm64` asks for a Mac's:
 ```
 
 `GET /api/desktop/release/efp-desktop.exe` → the Windows program. `GET /api/desktop/release/efp-desktop-darwin-arm64.zip`
-→ a Mac's: a zip that holds `EFP Desktop.app`. The EFP Desktop computers page links to each one the deployment
-offers.
+→ a Mac's: a zip that holds `EFP Desktop.app`. The download page links to each one the deployment offers, and so
+does the EFP Desktop computers page. `/desktop/devices` opened without a sign-in leads to the download page: apps
+before 0.7.0 send their user to that address for a newer build, and their user need not be a member.
 
 | Field | Meaning |
 |---|---|
@@ -296,3 +317,75 @@ What the Portal does with a release:
 The Portal checks no signature here either. For the app the installed apps do (§8). The tools carry none: a
 desktop app runs the tools its Portal offers, so they are as trustworthy as the repository they are pulled from
 and the token that reads it.
+
+## 10. An assistant type's kit
+
+`GET /api/desktop/kits/{id}` → `200`, a zip, for an assistant type the profile lists (§3.3); `404` for a type
+that is unknown or no longer in use.
+
+```text
+AGENTS.md
+instructions/...
+skills/...
+```
+
+A kit is what a hosted assistant of that type is given when its pod starts:
+
+- `AGENTS.md` and the `instructions` folder of the agent settings repository (`DEFAULT_AGENT_SETTINGS_REPO_URL`,
+  under `DEFAULT_AGENT_SETTINGS_REPO_SUBDIR`), at the type's agent settings branch;
+- the skills repository (`DEFAULT_SKILL_REPO_URL`, under `DEFAULT_SKILL_REPO_SUBDIR`) at the type's skill branch,
+  whole, under `skills/`, without what belongs to the repository itself (what is at its top under a name that
+  starts with a dot: `.github`, `.gitignore`).
+
+A type that names no branch uses the Portal's default one. The files are passed on as they are, regular files
+only. A file whose name not every computer can write (a colon, a name Windows keeps for a device, a dot at the
+end) is left out. Making a skill fit the program that runs it is the app's business, as it is the hosted
+runtimes'.
+
+`ETag` names the content: the two commits the kit was made from, and what the Portal takes of them (the
+repositories and folders it is set to read). The app keeps the kit it has and asks with `If-None-Match`; `304`
+says it is current. A branch that moved is noticed within a minute.
+
+The Portal reads both repositories with its own token and by its own route to GitHub, the ones it reads the
+repositories of apps with (`APPS_GIT_AUTH_PAT`, empty: `GIT_REPO_AUTH_PAT`), so no member's computer needs access
+to them. A kit that cannot be made (no repository named, a branch that is gone, GitHub out of reach, a download
+that is no archive, more than 128 MB or 5000 files) is answered **502** with `{"detail": "…"}`, in words for the
+member. The words do not say which repository, branch or account it was: that is in the Portal's log. A kit that
+could not be made is not tried again for half a minute, and the Portal makes a few kits at a time: asked for
+more, it answers **502** saying it is busy, and the app keeps the kit it has. A pod keeps the kits it built in
+its temporary folder, a dozen at most.
+
+## 11. Apps and tasks
+
+Two lists the app shows, with links into the Portal. The app opens an item in the member's browser, where the
+member's own session with the Portal decides what they may see and do. A desktop token starts no app and no task.
+
+`GET /api/desktop/apps` → `200`, never cached:
+
+```json
+{
+  "enabled": true,
+  "page": "/app#/apps",
+  "apps": [
+    {"id": "…", "name": "Mind map", "description": "…", "owner": "Alice", "mine": true, "ready": true, "url": "https://apps.example.com/mindmap/", "page": "/app#/apps/…"}
+  ]
+}
+```
+
+The member's own apps come first, then the ones shared with them, each group by name; at most 100. `ready` says
+whether `url` leads anywhere now: the app has a release, is not stopped and is not switched off. `page` is the
+app's page on the Portal. A Portal without apps answers `{"enabled": false, "page": "", "apps": []}`.
+
+`GET /api/desktop/tasks` → `200`, never cached:
+
+```json
+{
+  "page": "/app#/tasks",
+  "tasks": [
+    {"id": "…", "title": "…", "status": "running", "assistant": "Reviewer", "created": "2026-12-04T08:00:00Z", "updated": "2026-12-04T08:05:00Z", "page": "/app#/tasks/…"}
+  ]
+}
+```
+
+The member's own tasks, newest first, at most 100. `status` is the task's status as the Portal stores it, the
+times are UTC, and `page` is the task's page on the Portal.

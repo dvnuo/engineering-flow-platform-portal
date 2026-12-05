@@ -1,5 +1,9 @@
-"""The desktop app's pages: approving a sign-in, the computers signed in, and the releases an administrator pulls.
+"""The desktop app's pages: getting the app, approving a sign-in, the computers signed in, and the releases an administrator pulls.
 
+``/desktop/download`` offers the app to anyone who can reach the Portal: the
+app is of use without an account here, and the files it links to
+(app/api/desktop.py) never asked for one. It is also where an installed app
+sends its user for a newer build.
 ``/desktop/authorize`` is opened by the desktop app in the member's browser
 (app/services/desktop/signin.py tells the whole exchange). The member reads
 which computer asks and allows it; the answer goes to that computer and
@@ -37,6 +41,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["desktop-pages"])
 
+DOWNLOAD_PATH = "/desktop/download"
 AUTHORIZE_PATH = "/desktop/authorize"
 DEVICES_PATH = "/desktop/devices"
 RELEASES_PATH = "/desktop/releases"
@@ -128,6 +133,40 @@ async def _form(request: Request) -> dict[str, str]:
     return {name: (values or [""])[0] for name, values in fields.items()}
 
 
+# --- getting the app ----------------------------------------------------------------
+
+
+def _downloads() -> list[dict]:
+    """The app as the Portal has it for each platform, in the platforms' order."""
+    return [
+        {"platform": found.platform, "label": platforms.label(found.platform), "version": found.version, "url": f"/api/desktop/release/{found.path.name}"}
+        for found in (app_release.current(platform) for platform in platforms.PLATFORMS)
+        if found is not None
+    ]
+
+
+@router.get(DOWNLOAD_PATH, response_class=HTMLResponse)
+def download_page(request: Request):
+    """The app, for anyone: nobody is asked to sign in, and nothing on the page is a member's."""
+    downloads = _downloads()
+    if not downloads and not catalogue.desktop_enabled():
+        raise HTTPException(status_code=404, detail=N_("Not found"))
+    user, _ = _viewer(request)
+    sign_in = "/login/sso" if portal_web.sso_enabled() else "/login"
+    return _page(
+        request,
+        "desktop_download.html",
+        {
+            "title": "EFP Desktop",
+            "downloads": downloads,
+            "mac": any(download["platform"] != platforms.DEFAULT for download in downloads),
+            "signed_in": user is not None,
+            "devices_path": DEVICES_PATH,
+            "sign_in_path": f"{sign_in}?next={quote(DEVICES_PATH, safe='')}",
+        },
+    )
+
+
 # --- approving a sign-in ------------------------------------------------------------
 
 
@@ -180,12 +219,7 @@ async def answer_request(request: Request):
 # --- the computers signed in --------------------------------------------------------
 
 
-def _devices(request: Request, *, removed: bool = False) -> Response:
-    user, elsewhere = _viewer(request)
-    if elsewhere is not None:
-        return elsewhere
-    if user is None:
-        return _sign_in_first(DEVICES_PATH)
+def _devices(request: Request, user, *, removed: bool = False) -> Response:
     db = SessionLocal()
     try:
         rows = [
@@ -210,11 +244,7 @@ def _devices(request: Request, *, removed: bool = False) -> Response:
             "username": display_name_of(user),
             "removed": removed,
             "idle_days": tokens.IDLE_DAYS,
-            "downloads": [
-                {"platform": found.platform, "label": platforms.label(found.platform), "version": found.version, "url": f"/api/desktop/release/{found.path.name}"}
-                for found in (app_release.current(platform) for platform in platforms.PLATFORMS)
-                if found is not None
-            ],
+            "downloads": _downloads(),
             "releases_path": RELEASES_PATH if is_system_admin(user) else "",
         },
     )
@@ -222,8 +252,15 @@ def _devices(request: Request, *, removed: bool = False) -> Response:
 
 @router.get(DEVICES_PATH, response_class=HTMLResponse)
 def devices_page(request: Request):
+    user, _ = _viewer(request)
+    if user is None:
+        # Apps installed before the download page had an address of its own
+        # open this one for a newer build, and their users need not be
+        # members: whoever is not signed in gets the download page, which
+        # links to the sign-in.
+        return _redirect(DOWNLOAD_PATH)
     _require_desktop()
-    return _devices(request, removed=request.query_params.get("removed") == "1")
+    return _devices(request, user, removed=request.query_params.get("removed") == "1")
 
 
 def _remove(request: Request, fields: dict[str, str]) -> Response:

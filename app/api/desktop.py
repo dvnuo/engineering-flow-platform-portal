@@ -16,6 +16,12 @@ that can no longer sign in must still be able to find the build that can.
 An app that is not a Windows one says so with ``?platform=`` on the addresses
 that hand out files (app/services/desktop/platforms.py); a platform the Portal
 does not know is answered 404.
+
+Beside the member's own settings a signed-in app reads three things of the
+Portal's: the instructions and skills of an assistant type
+(``/kits/{id}``), and two lists it shows with links into the Portal, the
+member's apps (``/apps``) and tasks (``/tasks``). It still changes nothing:
+an app is opened, and a task is followed, in the member's browser.
 """
 
 from __future__ import annotations
@@ -32,8 +38,12 @@ from app.db import get_db
 from app.i18n import N_
 from app.models.desktop_token import DesktopToken
 from app.models.user import User
-from app.services.apps.access import display_name_of, is_member_active
-from app.services.desktop import catalogue, platforms, release as app_release, signin, tokens
+from app.repositories.agent_task_repo import AgentTaskRepository
+from app.repositories.assistant_type_repo import AssistantTypeRepository
+from app.services.apps import settings as apps_settings
+from app.services.apps.access import app_enabled, display_name_of, is_member_active
+from app.services.apps.app_service import AppService
+from app.services.desktop import catalogue, kits, platforms, release as app_release, signin, tokens
 from app.services.desktop.profile import build_profile
 from app.services.locale_service import locale_from_accept_language, resolve_locale_for_user
 
@@ -44,6 +54,10 @@ router = APIRouter(prefix="/api/desktop", tags=["desktop"])
 NO_STORE = {"Cache-Control": "no-store"}
 TOO_OLD = N_("This version of EFP Desktop is too old for this Portal. Get the new one from the Portal's account menu, under EFP Desktop computers, then sign in again.")
 TOKEN_REQUEST_MAX_BYTES = 16 * 1024
+# The Portal's own pages for what the desktop app only lists.
+APPS_PAGE = "/app#/apps"
+TASKS_PAGE = "/app#/tasks"
+LIST_MAX = 100
 
 
 def _require_desktop(request: Request) -> None:
@@ -150,6 +164,100 @@ def download_tool(name: str, request: Request, caller: DesktopCaller = Depends(d
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=N_("Not found"))
     path, _archive = found
     return FileResponse(path, media_type="application/octet-stream", filename=path.name, headers=NO_STORE)
+
+
+def _when(value) -> str:
+    """A stored time (UTC) as the app reads it."""
+    return value.isoformat(timespec="seconds") + "Z" if value is not None else ""
+
+
+def _names(header: str, etag: str) -> bool:
+    """Whether an ``If-None-Match`` header names this content: any of its values, a weak one too, or ``*``."""
+    for value in header.split(","):
+        value = value.strip()
+        if value == "*" or value.removeprefix("W/") == etag:
+            return True
+    return False
+
+
+@router.get("/kits/{type_id}")
+def download_kit(type_id: str, request: Request, caller: DesktopCaller = Depends(desktop_caller), db: Session = Depends(get_db)):
+    """The instructions and skills of one assistant type, as a zip (app/services/desktop/kits.py).
+
+    ``ETag`` names the content. An app that has it already says so with
+    ``If-None-Match`` and is answered 304 without a body.
+    """
+    row = AssistantTypeRepository(db).get_by_id(type_id)
+    if row is None or not row.is_active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=N_("Not found"))
+    found = row.id
+    try:
+        agents, skills = kits.parts_of(row)
+        source = kits.source_for(db)
+        # Making a kit may wait for GitHub: the request holds no database connection while it does.
+        db.close()
+        name, path = kits.archive(agents, skills, source)
+    except kits.KitUnavailable as exc:
+        logger.warning("desktop: no kit for assistant type %s: %s", found, exc)
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    etag = f'"{name}"'
+    headers = {"ETag": etag, **NO_STORE}
+    if _names(request.headers.get("if-none-match") or "", etag):
+        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
+    return FileResponse(path, media_type="application/zip", filename=f"kit-{name}.zip", headers=headers)
+
+
+@router.get("/apps")
+def list_apps(caller: DesktopCaller = Depends(desktop_caller), db: Session = Depends(get_db)):
+    """The apps the member has and the ones shared with them, each with the address a browser opens.
+
+    A list to look at: an app is opened in the browser, where the member's
+    own session with the Portal decides what they may see.
+    """
+    if not apps_settings.apps_enabled():
+        return JSONResponse({"enabled": False, "page": "", "apps": []}, headers=NO_STORE)
+    user = caller.user
+    service = AppService(db)
+    mine = sorted(service.list_mine(user), key=lambda app: str(app.name or "").lower())
+    shared = sorted(service.list_available(user), key=lambda app: str(app.name or "").lower())
+    rows = []
+    for app in (mine + shared)[:LIST_MAX]:
+        own = app.owner_user_id == user.id
+        owner = caller.user if own else db.get(User, app.owner_user_id)
+        url = apps_settings.app_public_url(app.slug)
+        rows.append(
+            {
+                "id": str(app.id),
+                "name": str(app.name or ""),
+                "description": str(app.description or ""),
+                "owner": display_name_of(owner) if owner is not None else "",
+                "mine": own,
+                # Whether opening it leads anywhere: deployed, not switched off, and the host has an address.
+                "ready": bool(url and app.current_release_id and app_enabled(db, app)[0] and app.desired_state != "stopped"),
+                "url": url,
+                "page": f"{APPS_PAGE}/{app.id}",
+            }
+        )
+    return JSONResponse({"enabled": True, "page": APPS_PAGE, "apps": rows}, headers=NO_STORE)
+
+
+@router.get("/tasks")
+def list_tasks(caller: DesktopCaller = Depends(desktop_caller), db: Session = Depends(get_db)):
+    """The member's own tasks, newest first, each with its page on the Portal."""
+    found = AgentTaskRepository(db).list_visible_to_user_summaries(user_id=caller.user.id, limit=LIST_MAX, owner="mine")
+    rows = [
+        {
+            "id": str(task.get("id") or ""),
+            "title": " ".join(str(task.get("title") or task.get("task_type") or "").split())[:200],
+            "status": str(task.get("status") or ""),
+            "assistant": str(task.get("assignee_agent_name") or ""),
+            "created": _when(task.get("created_at")),
+            "updated": _when(task.get("updated_at")),
+            "page": f"{TASKS_PAGE}/{task.get('id')}",
+        }
+        for task in found
+    ]
+    return JSONResponse({"page": TASKS_PAGE, "tasks": rows}, headers=NO_STORE)
 
 
 @router.get("/release")

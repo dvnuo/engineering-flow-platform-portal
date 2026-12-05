@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{# /desktop/download: the desktop app, for anyone who can reach the Portal.
+   Nobody is asked to sign in and nothing here is a member's: the page links
+   to the files /api/desktop/release/... serves. The look is the access
+   page's (unauthorized.html). #}
+{% block content %}
+<div class="portal-access-shell">
+  <main class="portal-access-card portal-consent-card" aria-labelledby="desktop-download-title" data-desktop-download-page>
+    <div class="portal-access-visual" aria-hidden="true">
+      <span class="portal-access-orbit"></span>
+      <span class="portal-access-pulse"></span>
+      <span class="portal-access-shield">
+        <i data-lucide="monitor-down" class="w-10 h-10"></i>
+      </span>
+    </div>
+
+    <div class="portal-access-eyebrow">EFP Desktop</div>
+    <h1 id="desktop-download-title">{{ t("Get EFP Desktop") }}</h1>
+    <p class="portal-access-copy">
+      {{ t("EFP Desktop is the app for working with assistants on your own computer. It needs no account on this Portal.") }}
+    </p>
+
+    {% if downloads %}
+    <div class="portal-access-actions">
+      {% for download in downloads %}
+      <a class="portal-btn is-primary" href="{{ download.url }}" download data-desktop-download="{{ download.platform }}">
+        <i data-lucide="download" class="w-4 h-4"></i>
+        <span>{{ t("Download EFP Desktop {version} for {platform}", version=download.version, platform=tv(download.label)) }}</span>
+      </a>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="portal-access-notice" role="status">
+      <i data-lucide="info" class="w-4 h-4"></i>
+      <span>{{ t("This Portal has no build of EFP Desktop to download yet.") }}</span>
+    </div>
+    {% endif %}
+
+    <ul class="portal-consent-facts">
+      <li><i data-lucide="check" class="w-4 h-4"></i><span>{{ t("The app looks for a newer build here by itself and offers to install it.") }}</span></li>
+      {% if mac %}
+      <li><i data-lucide="check" class="w-4 h-4"></i><span>{{ t("On a Mac, unpack the download and move EFP Desktop to Applications. macOS asks you to allow the app the first time you open it, under System Settings > Privacy & Security.") }}</span></li>
+      {% endif %}
+      <li><i data-lucide="check" class="w-4 h-4"></i><span>{{ t("Members of this Portal can sign in from the app to use their connectors, tools and assistant types there.") }}</span></li>
+    </ul>
+
+    <div class="portal-access-actions">
+      {% if signed_in %}
+      <a class="portal-btn" href="{{ devices_path }}" data-desktop-devices-link>{{ t("Computers signed in") }}</a>
+      <a class="portal-btn" href="/app">{{ t("Back to the Portal") }}</a>
+      {% else %}
+      <a class="portal-btn" href="{{ sign_in_path }}" data-desktop-sign-in-link>{{ t("Sign in to the Portal") }}</a>
+      {% endif %}
+    </div>
+  </main>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  window.lucide?.createIcons();
+});
+</script>
+{% endblock %}
