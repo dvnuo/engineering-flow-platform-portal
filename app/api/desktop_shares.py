@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from starlette.requests import ClientDisconnect
@@ -62,12 +63,15 @@ def _answer(request: Request, db: Session, caller: DesktopCaller, share) -> JSON
     )
 
 
-async def _json(request: Request, limit: int):
-    body = await _read_body(request, limit)
+def _parse(body: bytes):
     try:
         return json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return None
+
+
+async def _json(request: Request, limit: int):
+    return _parse(await _read_body(request, limit))
 
 
 async def _read_body(request: Request, limit: int) -> bytes:
@@ -105,7 +109,15 @@ def read_share(session_key: str, request: Request, caller: DesktopCaller = Depen
 @router.put("/{session_key}")
 async def put_share(session_key: str, request: Request, caller: DesktopCaller = Depends(desktop_caller), db: Session = Depends(get_db)):
     key = _session_key(session_key)
-    payload = await _json(request, shares.body_limit())
+    body = await _read_body(request, shares.body_limit())
+    # Up to the upload limit of JSON and images to read, hash and store: not
+    # on the event loop.
+    share = await run_in_threadpool(_keep_copy, db, caller, key, body)
+    return _answer(request, db, caller, share)
+
+
+def _keep_copy(db: Session, caller: DesktopCaller, key: str, body: bytes):
+    payload = _parse(body)
     try:
         scope = shares.read_scope(payload.get("scope") if isinstance(payload, dict) else None)
         copy = shares.read_copy(payload, owner_name=display_name_of(caller.user))
@@ -119,7 +131,7 @@ async def put_share(session_key: str, request: Request, caller: DesktopCaller = 
         caller.user.id,
         {"scope": scope, "messages": share.message_count, "images": len(copy.images)},
     )
-    return _answer(request, db, caller, share)
+    return share
 
 
 @router.patch("/{session_key}")

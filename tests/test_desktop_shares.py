@@ -152,6 +152,46 @@ def test_a_copy_that_cannot_be_kept_is_refused(shared, change):
     assert shared.db.query(DesktopShare).count() == 0
 
 
+def test_a_key_that_ends_in_a_newline_is_no_key(shared):
+    answer = shared.client.put(f"/api/desktop/shares/{SESSION}%0A", content=json.dumps(_copy()), headers=_bearer(shared.token))
+    assert answer.status_code == 404
+    assert shared.db.query(DesktopShare).count() == 0
+
+
+def test_a_body_nested_too_deep_is_refused(shared):
+    answer = shared.client.put(f"/api/desktop/shares/{SESSION}", content="[" * 200_000, headers=_bearer(shared.token))
+    assert answer.status_code == 400
+
+
+def test_a_lone_surrogate_is_kept_as_a_question_mark(shared):
+    body = json.dumps(_copy()).replace("Why does", "Why \\ud83d does", 1)
+    answer = shared.client.put(f"/api/desktop/shares/{SESSION}", content=body, headers=_bearer(shared.token))
+    assert answer.status_code == 200, answer.text
+    messages = json.loads(shared.db.query(DesktopShare).one().content_json)["messages"]
+    assert messages[0]["markdown"].startswith("Why ? does")
+
+
+def test_two_first_shares_at_once_keep_the_later_copy(shared, monkeypatch):
+    first = _share(shared)
+    # The second request looked before the first one was kept.
+    real_find, looked = shares.find, []
+
+    def find(db, owner_user_id, session_key):
+        if not looked:
+            looked.append(1)
+            return None
+        return real_find(db, owner_user_id, session_key)
+
+    monkeypatch.setattr(shares, "find", find)
+    body = _copy()
+    body["messages"].append({"role": "user", "markdown": "And now?"})
+    second = _share(shared, body)
+    assert second["url"] == first["url"]
+    assert second["message_count"] == 4
+    shared.db.expire_all()
+    assert shared.db.query(DesktopShare).count() == 1
+
+
 def test_a_link_for_anyone_needs_the_portal_to_allow_it(shared, monkeypatch):
     monkeypatch.setattr(get_settings(), "session_share_anyone_enabled", False)
     answer = _put(shared, _copy(scope="anyone"))

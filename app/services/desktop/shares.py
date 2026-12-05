@@ -33,6 +33,7 @@ import re
 from typing import Any, Mapping, Optional
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -58,8 +59,9 @@ SCOPE_MEMBERS = "members"
 SCOPE_ANYONE = "anyone"
 SCOPES = (SCOPE_GROUP, SCOPE_MEMBERS, SCOPE_ANYONE)
 
-SESSION_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$")
-FILE_ID = re.compile(r"^[0-9a-f]{64}$")
+# \Z, not $: $ lets a key end in a newline.
+SESSION_KEY = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._:-]{0,199}\Z")
+FILE_ID = re.compile(r"\A[0-9a-f]{64}\Z")
 
 
 class CopyRefused(ValueError):
@@ -132,7 +134,11 @@ class SharedCopy:
 
 
 def _text(value: Any, limit: int) -> str:
-    return value[:limit] if isinstance(value, str) else ""
+    if not isinstance(value, str):
+        return ""
+    # A lone surrogate ("\ud83d" in the JSON; only a hand-made body has one)
+    # cannot be stored as UTF-8: it becomes "?".
+    return value[:limit].encode("utf-8", "replace").decode("utf-8")
 
 
 def _line(value: Any, limit: int) -> str:
@@ -259,6 +265,16 @@ def find_by_token(db: Session, token: str) -> Optional[DesktopShare]:
 def save(db: Session, owner_user_id: int, session_key: str, copy: SharedCopy, scope: str) -> tuple[DesktopShare, bool]:
     """Keep the copy for ``scope``, replacing the one sent before; ``(share, created)``. The link stays the same."""
 
+    try:
+        return _save(db, owner_user_id, session_key, copy, scope)
+    except IntegrityError:
+        # Another request kept this conversation, or one of its images, at the
+        # same moment: this copy, the later one, replaces it.
+        db.rollback()
+        return _save(db, owner_user_id, session_key, copy, scope)
+
+
+def _save(db: Session, owner_user_id: int, session_key: str, copy: SharedCopy, scope: str) -> tuple[DesktopShare, bool]:
     now = datetime.utcnow()
     content = json.dumps({"messages": copy.messages}, ensure_ascii=False, separators=(",", ":"))
     share = find(db, owner_user_id, session_key)
