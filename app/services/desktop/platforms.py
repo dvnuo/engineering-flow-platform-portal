@@ -17,7 +17,7 @@ are in a folder of the platform's name beside them::
 
 A tool that is one file is ``<tool>.exe`` for Windows and ``<tool>`` for a
 Mac; a tool that is a folder is ``<tool>.zip`` for both. The app itself is one
-program for Windows and a zip of ``EFP Desktop.app`` for a Mac.
+program for Windows and a zip of ``efp.app`` for a Mac.
 """
 
 from __future__ import annotations

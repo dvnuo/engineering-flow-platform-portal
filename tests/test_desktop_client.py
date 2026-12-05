@@ -893,7 +893,7 @@ def test_the_computers_page_offers_the_app_when_the_portal_has_it(harness):
 MAC = "darwin-arm64"
 MAC_JIRA = b"\xcf\xfa\xed\xfe jira for a Mac"
 MAC_AWS = b"PK\x03\x04 aws folder for a Mac"
-MAC_APP = b"PK\x03\x04 EFP Desktop.app"
+MAC_APP = b"PK\x03\x04 efp.app"
 MAC_APP_FILE = "efp-darwin-arm64.zip"
 MAC_RELEASE_FILE = "efp-darwin-arm64.release.json"
 

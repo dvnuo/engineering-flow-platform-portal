@@ -234,7 +234,7 @@ That is the Windows build; `?platform=darwin-arm64` asks for a Mac's:
 ```
 
 `GET /api/desktop/release/efp.exe` → the Windows program. `GET /api/desktop/release/efp-darwin-arm64.zip`
-→ a Mac's: a zip that holds `EFP Desktop.app`. The download page links to each one the deployment offers, and so
+→ a Mac's: a zip that holds `efp.app` (`EFP Desktop.app` before 0.10.0; the Portal does not look inside). The download page links to each one the deployment offers, and so
 does the EFP Desktop computers page. `/desktop/devices` opened without a sign-in leads to the download page: apps
 before 0.7.0 send their user to that address for a newer build, and their user need not be a member.
 
