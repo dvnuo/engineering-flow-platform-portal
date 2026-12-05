@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{# /desktop/releases: a system administrator pulls the desktop app and its
+   tools from their GitHub releases (app/services/desktop/pull.py). The look
+   is the list of computers' (desktop_devices.html); the forms post to this
+   origin only and carry a value made for this administrator. #}
+{% block content %}
+<div class="portal-access-shell">
+  <main class="portal-access-card portal-consent-card" aria-labelledby="desktop-releases-title" data-desktop-releases>
+    <div class="portal-access-visual" aria-hidden="true">
+      <span class="portal-access-orbit"></span>
+      <span class="portal-access-pulse"></span>
+      <span class="portal-access-shield">
+        <i data-lucide="package" class="w-10 h-10"></i>
+      </span>
+    </div>
+
+    <div class="portal-access-eyebrow">EFP Desktop</div>
+    <h1 id="desktop-releases-title">{{ t("Releases") }}</h1>
+    <p class="portal-access-copy">
+      {{ t("The desktop app and the connectors' tools are published as GitHub releases. Pull a release and the Portal offers it to the members from then on. They download from the Portal and need no access to GitHub.") }}
+    </p>
+
+    <ul class="portal-consent-list">
+      {% for card in cards %}
+      <li class="portal-consent-item portal-device-item portal-release-item" data-desktop-release="{{ card.kind }}">
+        <i data-lucide="{{ 'monitor' if card.kind == 'app' else 'wrench' }}" class="w-4 h-4"></i>
+        <div>
+          <strong>{{ t("The app") if card.kind == "app" else t("The connectors' tools") }}</strong>
+
+          <small data-release-offered>
+            {% if card.kind == "app" %}
+              {% if card.version %}{{ t("Members get EFP Desktop {version}.", version=card.version) }}{% else %}{{ t("The Portal offers no app yet.") }}{% endif %}
+            {% else %}
+              {% if card.count %}{{ tn(card.count, "Members get {n} tool.", "Members get {n} tools.") }}{% else %}{{ t("The Portal offers no tools yet.") }}{% endif %}
+            {% endif %}
+            {% if card.current %}
+              {% set when_html %}<time datetime="{{ card.current.pulled_at }}">{{ card.current.pulled_at }}</time>{% endset %}
+              {% set who_html %}{{ card.current.by }}{% endset %}
+              {% set tag_html %}{{ card.current.tag }}{% endset %}
+              {{ t("From release {tag}, pulled {when} by {who}.", tag=tag_html, when=when_html, who=who_html)|safe }}
+              {% if card.kind == "tools" and card.built_in %}{{ tn(card.built_in, "{n} of them is not in that release and comes with this Portal's image.", "{n} of them are not in that release and come with this Portal's image.") }}{% endif %}
+            {% elif card.version or card.count %}
+              {{ t("That came with this Portal's image.") }}
+            {% endif %}
+          </small>
+
+          <small data-release-latest>
+            {% if card.latest %}
+              {{ t("The latest release of {repo} is {tag}.", repo=card.repo, tag=card.latest.tag) }}
+              {% if card.current and card.current.tag == card.latest.tag %}{{ t("That is the one in use.") }}{% endif %}
+            {% elif card.latest_failed %}
+              {{ tv(card.latest_failed.message, **card.latest_failed.params) }}
+            {% endif %}
+          </small>
+
+          {% if card.job and card.job.state == "running" %}
+          <small class="portal-consent-setup" role="status" data-release-running>
+            {% if card.job.tag %}{{ t("Pulling {tag}: {percent}%", tag=card.job.tag, percent=card.job.percent) }}{% else %}{{ t("Asking GitHub for the latest release") }}{% endif %}
+          </small>
+          {% elif card.job and card.job.state == "failed" %}
+          <small class="portal-consent-setup" role="alert" data-release-failed>{{ tv(card.job.message, **card.job.params) }}</small>
+          {% elif card.job and card.job.state == "done" %}
+          <small role="status" data-release-done>{{ t("Release {tag} was pulled.", tag=card.job.tag) }}</small>
+          {% endif %}
+        </div>
+
+        {% if not (card.job and card.job.state == "running") %}
+        <div class="portal-release-actions">
+          <form method="post" action="{{ pull_action }}">
+            <input type="hidden" name="kind" value="{{ card.kind }}" />
+            <input type="hidden" name="token" value="{{ form_token }}" />
+            <button type="submit" class="portal-btn" data-release-pull>
+              {% if card.latest and card.current and card.current.tag == card.latest.tag %}{{ t("Pull {tag} again", tag=card.latest.tag) }}
+              {% elif card.latest %}{{ t("Pull {tag}", tag=card.latest.tag) }}
+              {% else %}{{ t("Pull the latest release") }}{% endif %}
+            </button>
+          </form>
+          {% if card.current or card.previous %}
+          <form method="post" action="{{ back_action }}">
+            <input type="hidden" name="kind" value="{{ card.kind }}" />
+            <input type="hidden" name="token" value="{{ form_token }}" />
+            <button type="submit" class="portal-btn" data-release-back>
+              {# With no release before this one, back is what the image holds, which may be nothing. #}
+              {% if card.previous %}{{ t("Go back to {tag}", tag=card.previous.tag) }}
+              {% elif card.image %}{{ t("Go back to the image's") }}
+              {% else %}{{ t("Stop offering {tag}", tag=card.current.tag) }}{% endif %}
+            </button>
+          </form>
+          {% endif %}
+        </div>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+
+    <p class="portal-access-help">{{ t("A pull replaces nothing until the whole release has arrived and been checked. An installed app only ever takes a version newer than its own, so going back to an older release of the app changes what a new download gets and nothing on the computers that already updated.") }}</p>
+    {% set username_html %}<strong>{{ username }}</strong>{% endset %}
+    <p class="portal-access-help">{{ t("You are signed in as {name}.", name=username_html)|safe }}</p>
+
+    <div class="portal-access-actions">
+      <a class="portal-btn" href="/app">{{ t("Back to the Portal") }}</a>
+    </div>
+  </main>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  window.lucide?.createIcons();
+  // The times are stored in UTC; the administrator reads them in their own.
+  document.querySelectorAll("time[datetime]").forEach((el) => {
+    const when = new Date(el.getAttribute("datetime"));
+    if (!Number.isNaN(when.getTime())) {
+      el.textContent = when.toLocaleString(document.documentElement.lang || undefined, { dateStyle: "medium", timeStyle: "short" });
+    }
+  });
+  // A pull runs on the Portal, not in this page: look again until it is over.
+  if (document.querySelector("[data-release-running]")) {
+    window.setTimeout(() => window.location.replace(window.location.pathname), 2500);
+  }
+});
+</script>
+{% endblock %}

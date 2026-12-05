@@ -23,6 +23,14 @@
 #
 # An .exe is offered as <tool>.exe. A folder or a .zip is offered as <tool>.zip
 # and must hold <tool>.exe; that needs Python.
+#
+# The app itself is offered the same way, for members to get it and to update:
+#
+#   DESKTOP_APP_SOURCE          efp-desktop.exe, as its own build made it
+#   DESKTOP_APP_RELEASE         the statement that build signed about it; by default
+#                               efp-desktop.release.json next to the program
+#
+# The statement must describe the program, or the run stops. That needs Python.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -207,6 +215,55 @@ stage_provided() {
   log "$name: staged from $source"
 }
 
+# The app itself, with the statement its build signed. The Portal offers the
+# two together or not at all, so one that does not fit the other stops the run.
+stage_app() {
+  local source="${DESKTOP_APP_SOURCE:-}" statement="${DESKTOP_APP_RELEASE:-}"
+  if [[ -z "$source" ]]; then
+    log "efp-desktop: no source given, so the Portal will not offer the app itself"
+    return
+  fi
+  is_absolute "$source" || source="$ROOT/$source"
+  [[ -f "$source" ]] || die "efp-desktop: the source does not exist: $source"
+  is_windows_program "$source" || die "efp-desktop: not a Windows program: $source"
+  if [[ -z "$statement" ]]; then
+    statement="$(dirname "$source")/efp-desktop.release.json"
+  fi
+  is_absolute "$statement" || statement="$ROOT/$statement"
+  [[ -f "$statement" ]] || die "efp-desktop: the build's release statement is missing: $statement"
+  need_python
+  "$PYTHON" - "$source" "$statement" <<'PY' || die "efp-desktop: the release statement does not describe this program: $statement"
+import base64
+import hashlib
+import json
+import os
+import re
+import sys
+
+program, statement = sys.argv[1], sys.argv[2]
+try:
+    with open(statement, encoding="utf-8") as handle:
+        said = json.load(handle)
+    digest = hashlib.sha256()
+    with open(program, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    fits = (
+        isinstance(said, dict)
+        and re.fullmatch(r"\d{1,6}(\.\d{1,6}){1,3}", str(said.get("version", ""))) is not None
+        and said.get("sha256") == digest.hexdigest()
+        and said.get("size") == os.path.getsize(program)
+        and len(base64.b64decode(str(said.get("signature", "")), validate=True)) == 64
+    )
+except (OSError, ValueError):
+    fits = False
+sys.exit(0 if fits else 1)
+PY
+  cp "$source" "$STAGE/efp-desktop.exe"
+  cp "$statement" "$STAGE/efp-desktop.release.json"
+  log "efp-desktop: staged from $source"
+}
+
 command -v go >/dev/null 2>&1 || die "go is required to build the tools"
 
 resolve_tools_repo_dir
@@ -224,6 +281,7 @@ mkdir "$STAGE"
 for tool_name in $PROVIDED_TOOLS; do
   stage_provided "$tool_name"
 done
+stage_app
 
 for tool_name in $BUILT_TOOLS; do
   [[ -f "$TOOLS_REPO_DIR/cmd/$tool_name/main.go" ]] || die "the tools repository has no cmd/$tool_name"
@@ -253,7 +311,7 @@ done
 
 # What an earlier run left and this one did not make: a tool that is no longer
 # built, or one whose source is no longer given.
-for existing in "$OUTPUT_DIR"/*.exe "$OUTPUT_DIR"/*.zip; do
+for existing in "$OUTPUT_DIR"/*.exe "$OUTPUT_DIR"/*.zip "$OUTPUT_DIR"/*.json; do
   [[ -f "$existing" ]] || continue
   file_name="$(basename "$existing")"
   keep=""
@@ -277,4 +335,4 @@ for file_name in "${published[@]}"; do
   fi
   log "$(printf '%-18s %10s bytes  %s' "$file_name" "$(wc -c < "$OUTPUT_DIR/$file_name" | tr -d ' ')" "$digest")"
 done
-log "Prepared ${#published[@]} tools in $OUTPUT_DIR"
+log "Prepared ${#published[@]} files in $OUTPUT_DIR"

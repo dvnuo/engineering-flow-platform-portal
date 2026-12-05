@@ -265,6 +265,21 @@ class Settings(BaseSettings):
     # off: its pages and its API answer 404. The image sets it to the directory
     # scripts/prepare-desktop-tools.sh fills before the build.
     desktop_tools_dir: str = Field(default="", validation_alias="EFP_DESKTOP_TOOLS_DIR")
+    # The oldest desktop app this Portal still answers, such as 0.5.0; empty
+    # answers any. An older app is told to update (app/services/desktop/release.py).
+    desktop_minimum_version: str = Field(default="", validation_alias="EFP_DESKTOP_MINIMUM_VERSION")
+    # Releases of the desktop app and of its tools, which an administrator
+    # pulls from GitHub on /desktop/releases (app/services/desktop/pull.py):
+    # a new build then reaches the members without a new Portal image. The
+    # repositories are named as owner/name on the GitHub at
+    # APPS_GITHUB_API_URL. The token reads their releases; empty uses
+    # GIT_REPO_AUTH_PAT. The directory is where a pulled release is kept: on a
+    # volume, so that it outlasts the pod. A pulled file is offered instead of
+    # the one of the same name in EFP_DESKTOP_TOOLS_DIR.
+    desktop_app_repo: str = Field(default="dvnuo/engineering-flow-platform-desktop", validation_alias="EFP_DESKTOP_APP_REPO")
+    desktop_tools_repo: str = Field(default="dvnuo/engineering-flow-platform-tools", validation_alias="EFP_DESKTOP_TOOLS_REPO")
+    desktop_github_token: str = Field(default="", validation_alias="EFP_DESKTOP_GITHUB_TOKEN")
+    desktop_releases_dir: str = Field(default="data/desktop-releases", validation_alias="EFP_DESKTOP_RELEASES_DIR")
     # The network recordings use when a member's BrowserStack connector does
     # not say: "" (public), "private-managed" (start BrowserStack Local on
     # the member's computer), or "private-external". Teams whose apps live on

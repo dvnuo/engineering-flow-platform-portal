@@ -6,8 +6,12 @@ made, as ``Authorization: Bearer``, and nothing else: no cookie signs a
 desktop app in. A token whose member lost their access to the Portal is
 answered 401 like one that never existed, and the app then signs itself out.
 
-Everything here answers 404 while the deployment has no tools for the
-desktop app (``EFP_DESKTOP_TOOLS_DIR``).
+Everything that needs a sign-in answers 404 while the deployment has no tools
+for the desktop app (``EFP_DESKTOP_TOOLS_DIR``), and 426 to an app older than
+the deployment still answers (``EFP_DESKTOP_MINIMUM_VERSION``).
+
+``GET /api/desktop/release`` and the program it names need no sign-in: an app
+that can no longer sign in must still be able to find the build that can.
 """
 
 from __future__ import annotations
@@ -25,7 +29,7 @@ from app.i18n import N_
 from app.models.desktop_token import DesktopToken
 from app.models.user import User
 from app.services.apps.access import display_name_of, is_member_active
-from app.services.desktop import catalogue, signin, tokens
+from app.services.desktop import catalogue, release as app_release, signin, tokens
 from app.services.desktop.profile import build_profile
 from app.services.locale_service import locale_from_accept_language, resolve_locale_for_user
 
@@ -34,12 +38,15 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/desktop", tags=["desktop"])
 
 NO_STORE = {"Cache-Control": "no-store"}
+TOO_OLD = N_("This version of EFP Desktop is too old for this Portal. Get the new one from the Portal's account menu, under EFP Desktop computers, then sign in again.")
 TOKEN_REQUEST_MAX_BYTES = 16 * 1024
 
 
-def _require_desktop() -> None:
+def _require_desktop(request: Request) -> None:
     if not catalogue.desktop_enabled():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=N_("Not found"))
+    if app_release.too_old(request.headers.get("user-agent")):
+        raise HTTPException(status_code=status.HTTP_426_UPGRADE_REQUIRED, detail=TOO_OLD)
 
 
 @dataclass
@@ -50,7 +57,7 @@ class DesktopCaller:
 
 def desktop_caller(request: Request, db: Session = Depends(get_db)) -> DesktopCaller:
     """The signed-in desktop app behind a request, or 401."""
-    _require_desktop()
+    _require_desktop(request)
     scheme, _, presented = (request.headers.get("authorization") or "").partition(" ")
     row = tokens.find(db, presented.strip()) if scheme.lower() == "bearer" else None
     user = db.get(User, row.user_id) if row is not None else None
@@ -67,7 +74,7 @@ def desktop_caller(request: Request, db: Session = Depends(get_db)) -> DesktopCa
 @router.post("/token")
 async def issue_token(request: Request, db: Session = Depends(get_db)):
     """Trade an approval's code and the app's verifier for a token."""
-    _require_desktop()
+    _require_desktop(request)
     body = await request.body()
     if len(body) > TOKEN_REQUEST_MAX_BYTES:
         raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail=N_("Request too large"))
@@ -130,3 +137,31 @@ def download_tool(name: str, caller: DesktopCaller = Depends(desktop_caller)):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=N_("Not found"))
     path, _archive = found
     return FileResponse(path, media_type="application/octet-stream", filename=path.name, headers=NO_STORE)
+
+
+@router.get("/release")
+def read_release():
+    """The build of the app itself that members update to, as its own build signed it. No sign-in."""
+    found = app_release.current()
+    if found is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=N_("Not found"))
+    return JSONResponse(
+        {
+            "version": found.version,
+            "size": found.size,
+            "sha256": found.sha256,
+            "signature": found.signature,
+            "minimum": app_release.minimum_version(),
+            "url": f"/api/desktop/release/{app_release.APP_FILE}",
+        },
+        headers=NO_STORE,
+    )
+
+
+@router.get(f"/release/{app_release.APP_FILE}")
+def download_release():
+    """The program ``/release`` describes. No sign-in: this is also how a member gets the app the first time."""
+    found = app_release.current()
+    if found is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=N_("Not found"))
+    return FileResponse(found.path, media_type="application/octet-stream", filename=app_release.APP_FILE, headers=NO_STORE)

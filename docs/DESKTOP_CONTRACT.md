@@ -7,8 +7,9 @@ app in, and the app then reads that member's connector settings in the shape the
 This document says what the two sides expect of each other. Portal code: `app/desktop_pages.py` (the pages),
 `app/api/desktop.py` (the API), `app/services/desktop/` (sign-in, tokens, the tools' configuration, the downloads).
 
-The Portal's desktop side exists only where the deployment has tools for the app (`EFP_DESKTOP_TOOLS_DIR`, §6).
-Without one every address below answers **404**, which the app reports as "this Portal has no desktop support yet".
+The Portal's desktop side exists only where the deployment has tools for the app: built into its image
+(`EFP_DESKTOP_TOOLS_DIR`, §6) or pulled from their GitHub release (§9). Without one every address below answers
+**404**, which the app reports as "this Portal has no desktop support yet".
 
 The app only reads. Nothing here changes a member's settings.
 
@@ -154,14 +155,100 @@ empty, missing, or holds none of those names is a Portal without a desktop side.
 The image has the directory at `/opt/efp-desktop-tools`, and `scripts/prepare-desktop-tools.sh` fills it before the
 image is built: it builds the connectors' own tools for Windows from the tools repository and takes the others
 (`kubectl`, the AWS CLI, the sign-in helpers) from files the build gives it. [desktop-tools/README.md](../desktop-tools/README.md)
-has the details. An image built without the script has no desktop side. The same script fills any other directory
-(`--out`), for a deployment that keeps the tools on a volume.
+has the details. An image built without the script has no desktop side until an administrator pulls a release
+(§9). The same script fills any other directory (`--out`), for a deployment that keeps the tools on a volume.
 
 ## 7. Adding a connector
 
 1. Its tool's name and one-line description in `TOOL_SPECS`, and the connector in `CONNECTOR_TOOLS`
    (`app/services/desktop/catalogue.py`).
 2. Its section in `app/services/desktop/tools_config.py`, as the runtime renders it.
-3. The tool in `scripts/prepare-desktop-tools.sh`: among the ones it builds, or among the ones it is given.
+3. The tool in `scripts/prepare-desktop-tools.sh`: among the ones it builds, or among the ones it is given. And in
+   the package the tools repository publishes with its releases (§9), which has its own list.
 
 The desktop app needs no change for a new connector or a rebuilt tool.
+
+## 8. The app itself
+
+The Portal is also where the app comes from: a member downloads it there the first time, and an installed app finds
+a newer build there and updates to it. Neither address needs a sign-in, so that an app which can no longer sign in
+still finds the build that can.
+
+`GET /api/desktop/release` → `200`, never cached; `404` when the deployment offers no build:
+
+```json
+{
+  "version": "0.5.0",
+  "size": 15728640,
+  "sha256": "…",
+  "signature": "…",
+  "minimum": "",
+  "url": "/api/desktop/release/efp-desktop.exe"
+}
+```
+
+`GET /api/desktop/release/efp-desktop.exe` → the program. The EFP Desktop computers page links to it.
+
+| Field | Meaning |
+|---|---|
+| `version` | Two to four numbers with dots. `0.5` and `0.5.0` are the same version. |
+| `size`, `sha256` | Of the program; the hash as lower-case hex. |
+| `signature` | Base64 of an Ed25519 signature over the bytes of `EFP Desktop release\n<version>\n<sha256>\n`, made by the app's own build with a key the Portal never sees. |
+| `minimum` | The oldest version this Portal still answers, or empty. |
+
+What the app does with it:
+
+- It installs a build only when the signature holds for the public key it was built with, the version is newer
+  than its own, and the download has that size and hash. An app built without a key installs nothing by itself
+  and sends the member to the download.
+- Whoever can change the Portal's files can therefore offer an old build again, and no more: the app refuses
+  anything that is not newer, and anything the key did not sign.
+
+The app says which version it is in `User-Agent: EFP-Desktop/<version>`. With `EFP_DESKTOP_MINIMUM_VERSION` set, an
+app that is older, or does not say, is answered **426** with `{"detail": "…"}` on `POST /api/desktop/token` and on
+every call that carries a token. The two addresses above keep answering.
+
+For the deployment: `efp-desktop.exe` and `efp-desktop.release.json`, both from the app's build, pulled from the
+app's GitHub release (§9) or put in the tools directory (§6) by `scripts/prepare-desktop-tools.sh`, which takes
+them from `DESKTOP_APP_SOURCE`. A statement that does not describe the program beside it (the size, the hash, a
+signature of the right length) is not offered.
+
+## 9. Releases pulled from GitHub
+
+The app and the tools are built by their own repositories' pipelines, and each pipeline publishes a GitHub
+release. A system administrator opens `/desktop/releases` (Administration → EFP Desktop releases), sees what the
+members get now and what the latest release is, and pulls it. The Portal downloads the release with its own token
+and offers it from then on, so a new build of the app or of a tool needs no new Portal image, and no member needs
+access to GitHub.
+
+| Kind | Repository | What its latest release must hold |
+|---|---|---|
+| The app | `EFP_DESKTOP_APP_REPO` | `efp-desktop.exe` and `efp-desktop.release.json` (§8) |
+| The tools | `EFP_DESKTOP_TOOLS_REPO` | `efp-desktop-tools-windows-amd64.zip` |
+
+The tools package is a zip with the files as §6 names them (`<tool>.exe`, `<tool>.zip`), none in a folder, and
+`manifest.json`:
+
+```json
+{"version": "v1.4.0", "files": [{"name": "jira.exe", "size": 16248832, "sha256": "…"}]}
+```
+
+What the Portal does with a release:
+
+- It asks the REST API at `APPS_GITHUB_API_URL` for the repository's latest release, with
+  `EFP_DESKTOP_GITHUB_TOKEN` (empty: `GIT_REPO_AUTH_PAT`), and reaches GitHub the way its other GitHub calls do
+  (the platform's Proxy connector, else `GITHUB_PROXY_URL`). The files of a release come from another host, by a
+  link GitHub signs; the pod must reach that host too. The token is sent to the API only.
+- It takes a release whole or not at all. The app: the statement must describe the program. The tools: each tool
+  the Portal knows (`app/services/desktop/catalogue.py`) must have the size and the SHA-256 the manifest lists;
+  what the Portal does not know is left in the package. A release that fails a check changes nothing.
+- A pulled file is offered instead of the one of the same name in the image's directory (§6). A tool the release
+  does not hold is still offered from the image.
+- It keeps the release in use and the one before it in `EFP_DESKTOP_RELEASES_DIR`, which belongs on a volume. The
+  page's second button goes back to the one before: for a tool, every app downloads the earlier file again at its
+  next refresh; for the app, a new download gets the earlier build, and no installed app goes back (§8). With no
+  release before it, back is what the image holds, which may be nothing; the release stays, to return to.
+
+The Portal checks no signature here either. For the app the installed apps do (§8). The tools carry none: a
+desktop app runs the tools its Portal offers, so they are as trustworthy as the repository they are pulled from
+and the token that reads it.
