@@ -26,9 +26,9 @@
 #
 # The app itself is offered the same way, for members to get it and to update:
 #
-#   DESKTOP_APP_SOURCE          efp-desktop.exe, as its own build made it
+#   DESKTOP_APP_SOURCE          efp.exe, as its own build made it
 #   DESKTOP_APP_RELEASE         the statement that build wrote about it; by default
-#                               efp-desktop.release.json next to the program
+#                               efp.release.json next to the program
 #
 # The statement must describe the program, or the run stops. That needs Python.
 set -euo pipefail
@@ -220,19 +220,19 @@ stage_provided() {
 stage_app() {
   local source="${DESKTOP_APP_SOURCE:-}" statement="${DESKTOP_APP_RELEASE:-}"
   if [[ -z "$source" ]]; then
-    log "efp-desktop: no source given, so the Portal will not offer the app itself"
+    log "efp: no source given, so the Portal will not offer the app itself"
     return
   fi
   is_absolute "$source" || source="$ROOT/$source"
-  [[ -f "$source" ]] || die "efp-desktop: the source does not exist: $source"
-  is_windows_program "$source" || die "efp-desktop: not a Windows program: $source"
+  [[ -f "$source" ]] || die "efp: the source does not exist: $source"
+  is_windows_program "$source" || die "efp: not a Windows program: $source"
   if [[ -z "$statement" ]]; then
-    statement="$(dirname "$source")/efp-desktop.release.json"
+    statement="$(dirname "$source")/efp.release.json"
   fi
   is_absolute "$statement" || statement="$ROOT/$statement"
-  [[ -f "$statement" ]] || die "efp-desktop: the build's release statement is missing: $statement"
+  [[ -f "$statement" ]] || die "efp: the build's release statement is missing: $statement"
   need_python
-  "$PYTHON" - "$source" "$statement" <<'PY' || die "efp-desktop: the release statement does not describe this program: $statement"
+  "$PYTHON" - "$source" "$statement" <<'PY' || die "efp: the release statement does not describe this program: $statement"
 import hashlib
 import json
 import os
@@ -257,9 +257,9 @@ except (OSError, ValueError):
     fits = False
 sys.exit(0 if fits else 1)
 PY
-  cp "$source" "$STAGE/efp-desktop.exe"
-  cp "$statement" "$STAGE/efp-desktop.release.json"
-  log "efp-desktop: staged from $source"
+  cp "$source" "$STAGE/efp.exe"
+  cp "$statement" "$STAGE/efp.release.json"
+  log "efp: staged from $source"
 }
 
 command -v go >/dev/null 2>&1 || die "go is required to build the tools"

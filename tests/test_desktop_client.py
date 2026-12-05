@@ -769,11 +769,11 @@ def test_the_app_itself_is_offered_as_its_build_described_it_without_a_sign_in(h
         "sha256": hashlib.sha256(APP_EXE).hexdigest(),
         "minimum": "",
         "platform": "windows-amd64",
-        "url": "/api/desktop/release/efp-desktop.exe",
+        "url": "/api/desktop/release/efp.exe",
     }
     program = harness.client.get(answer.json()["url"])
     assert program.status_code == 200 and program.content == APP_EXE
-    assert 'filename="efp-desktop.exe"' in program.headers["content-disposition"]
+    assert 'filename="efp.exe"' in program.headers["content-disposition"]
     # The statement is not a tool, and no tool's address reaches the app.
     assert app_release.APP_FILE.removesuffix(".exe") not in {spec.name for spec in catalogue.TOOL_SPECS}
 
@@ -783,6 +783,17 @@ def test_the_signature_of_a_statement_from_before_0_9_is_left_out(harness):
     answer = harness.client.get("/api/desktop/release")
     assert answer.status_code == 200 and answer.json()["version"] == "0.5.0"
     assert "signature" not in answer.json()
+
+
+def test_the_files_of_a_build_before_0_10_are_not_offered(harness):
+    # The program was efp-desktop until 0.10.0; the Portal looks only for efp.
+    (harness.tools / "efp-desktop.exe").write_bytes(APP_EXE)
+    statement = {"version": "0.9.0", "size": len(APP_EXE), "sha256": hashlib.sha256(APP_EXE).hexdigest()}
+    (harness.tools / "efp-desktop.release.json").write_text(json.dumps(statement), encoding="utf-8")
+    catalogue.reset_digests()
+    assert app_release.APP_FILE == "efp.exe" and app_release.RELEASE_FILE == "efp.release.json"
+    assert harness.client.get("/api/desktop/release").status_code == 404
+    assert harness.client.get("/api/desktop/release/efp-desktop.exe").status_code == 404
 
 
 @pytest.mark.parametrize(
@@ -873,7 +884,7 @@ def test_the_computers_page_offers_the_app_when_the_portal_has_it(harness):
     assert "data-desktop-download" not in harness.client.get("/desktop/devices").text
     _offer_app(harness.tools, version="0.6.1")
     page = harness.client.get("/desktop/devices").text
-    assert 'href="/api/desktop/release/efp-desktop.exe"' in page and "data-desktop-download" in page
+    assert 'href="/api/desktop/release/efp.exe"' in page and "data-desktop-download" in page
     assert "Download EFP Desktop 0.6.1 for Windows" in page
 
 
@@ -883,8 +894,8 @@ MAC = "darwin-arm64"
 MAC_JIRA = b"\xcf\xfa\xed\xfe jira for a Mac"
 MAC_AWS = b"PK\x03\x04 aws folder for a Mac"
 MAC_APP = b"PK\x03\x04 EFP Desktop.app"
-MAC_APP_FILE = "efp-desktop-darwin-arm64.zip"
-MAC_RELEASE_FILE = "efp-desktop-darwin-arm64.release.json"
+MAC_APP_FILE = "efp-darwin-arm64.zip"
+MAC_RELEASE_FILE = "efp-darwin-arm64.release.json"
 
 
 def _offer_mac_app(tools, version="0.6.1", program=MAC_APP, **changed):
@@ -974,8 +985,8 @@ def test_the_mac_app_is_offered_beside_the_windows_one_each_under_its_own_name(h
     assert f'filename="{MAC_APP_FILE}"' in download.headers["content-disposition"]
     # The Windows app's answer is its own.
     assert harness.client.get("/api/desktop/release").json()["version"] == "0.5.0"
-    assert harness.client.get("/api/desktop/release/efp-desktop.exe").content == APP_EXE
-    for name in (MAC_RELEASE_FILE, "efp-desktop.release.json", "jira.exe", "efp-desktop-linux-amd64.zip", "..%2Fsecret.txt"):
+    assert harness.client.get("/api/desktop/release/efp.exe").content == APP_EXE
+    for name in (MAC_RELEASE_FILE, "efp.release.json", "jira.exe", "efp-linux-amd64.zip", "..%2Fsecret.txt"):
         assert harness.client.get(f"/api/desktop/release/{name}").status_code == 404, name
 
 

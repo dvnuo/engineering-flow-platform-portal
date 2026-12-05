@@ -121,14 +121,14 @@ def test_the_download_page_asks_nobody_to_sign_in(harness):
     harness.viewer["value"] = (None, "missing_session")
     page = harness.client.get("/desktop/download", follow_redirects=False)
     assert page.status_code == 200
-    assert 'href="/api/desktop/release/efp-desktop.exe"' in page.text and "Download EFP Desktop 0.7.0 for Windows" in page.text
+    assert 'href="/api/desktop/release/efp.exe"' in page.text and "Download EFP Desktop 0.7.0 for Windows" in page.text
     assert page.headers["cache-control"] == "no-store" and page.headers["x-frame-options"] == "DENY"
     # Nothing of a member's is on it, and the way to the computers leads through the sign-in.
     assert "data-desktop-devices-link" not in page.text
     assert 'href="/login/sso?next=%2Fdesktop%2Fdevices" data-desktop-sign-in-link' in page.text
     assert "On a Mac" not in page.text
     # The file itself needs no sign-in either, so the link works for whoever reads the page.
-    assert harness.client.get("/api/desktop/release/efp-desktop.exe").status_code == 200
+    assert harness.client.get("/api/desktop/release/efp.exe").status_code == 200
 
 
 def test_the_download_page_offers_each_platform_and_knows_a_member(harness):

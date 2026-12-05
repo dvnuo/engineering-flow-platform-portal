@@ -9,11 +9,11 @@ Wherever the Portal keeps the desktop app's files (the image's
 are in the directory itself, as they always were, and every other platform's
 are in a folder of the platform's name beside them::
 
-    jira.exe  aws.zip  efp-desktop.exe  efp-desktop.release.json
+    jira.exe  aws.zip  efp.exe  efp.release.json
     darwin-arm64/jira
     darwin-arm64/aws.zip
-    darwin-arm64/efp-desktop-darwin-arm64.zip
-    darwin-arm64/efp-desktop-darwin-arm64.release.json
+    darwin-arm64/efp-darwin-arm64.zip
+    darwin-arm64/efp-darwin-arm64.release.json
 
 A tool that is one file is ``<tool>.exe`` for Windows and ``<tool>`` for a
 Mac; a tool that is a folder is ``<tool>.zip`` for both. The app itself is one
@@ -78,12 +78,12 @@ def tool_names(tool: str, platform: str) -> tuple[tuple[str, str], ...]:
 
 def app_file(platform: str) -> str:
     """The app itself: one program for Windows, a zip of the app for any other platform."""
-    return "efp-desktop.exe" if platform == WINDOWS else f"efp-desktop-{platform}.zip"
+    return "efp.exe" if platform == WINDOWS else f"efp-{platform}.zip"
 
 
 def statement_file(platform: str) -> str:
     """The statement the app's build pipeline wrote about ``app_file``."""
-    return "efp-desktop.release.json" if platform == WINDOWS else f"efp-desktop-{platform}.release.json"
+    return "efp.release.json" if platform == WINDOWS else f"efp-{platform}.release.json"
 
 
 def tools_package(platform: str) -> str:

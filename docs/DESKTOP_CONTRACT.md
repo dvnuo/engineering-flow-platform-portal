@@ -184,12 +184,12 @@ that is one file is `<tool>`, with no ending, and a tool that is a folder is `<t
 `<tool>` inside). The app's own files (§8) follow the same rule, and so does every release the Portal pulls (§9):
 
 ```text
-jira.exe  aws.zip  kubectl.exe  efp-desktop.exe  efp-desktop.release.json
+jira.exe  aws.zip  kubectl.exe  efp.exe  efp.release.json
 darwin-arm64/jira
 darwin-arm64/aws.zip
 darwin-arm64/kubectl
-darwin-arm64/efp-desktop-darwin-arm64.zip
-darwin-arm64/efp-desktop-darwin-arm64.release.json
+darwin-arm64/efp-darwin-arm64.zip
+darwin-arm64/efp-darwin-arm64.release.json
 ```
 
 The Portal offers a Windows app only what is in the directory itself and a Mac only what is in its folder. A tool
@@ -229,11 +229,11 @@ That is the Windows build; `?platform=darwin-arm64` asks for a Mac's:
   "sha256": "…",
   "minimum": "",
   "platform": "windows-amd64",
-  "url": "/api/desktop/release/efp-desktop.exe"
+  "url": "/api/desktop/release/efp.exe"
 }
 ```
 
-`GET /api/desktop/release/efp-desktop.exe` → the Windows program. `GET /api/desktop/release/efp-desktop-darwin-arm64.zip`
+`GET /api/desktop/release/efp.exe` → the Windows program. `GET /api/desktop/release/efp-darwin-arm64.zip`
 → a Mac's: a zip that holds `EFP Desktop.app`. The download page links to each one the deployment offers, and so
 does the EFP Desktop computers page. `/desktop/devices` opened without a sign-in leads to the download page: apps
 before 0.7.0 send their user to that address for a newer build, and their user need not be a member.
@@ -262,14 +262,19 @@ The app says which version it is in `User-Agent: EFP-Desktop/<version>`. With `E
 app that is older, or does not say, is answered **426** with `{"detail": "…"}` on `POST /api/desktop/token` and on
 every call that carries a token. The two addresses above keep answering.
 
-For the deployment: `efp-desktop.exe` and `efp-desktop.release.json`, both from the app's build, pulled from the
+For the deployment: `efp.exe` and `efp.release.json`, both from the app's build, pulled from the
 app's GitHub release (§9) or put in the tools directory (§6) by `scripts/prepare-desktop-tools.sh`, which takes
 them from `DESKTOP_APP_SOURCE`. A statement that does not describe the program beside it (a version, the size, the
 hash) is not offered. A `signature` a statement from before 0.9.0 carries is ignored.
 
-A Mac's two files are `efp-desktop-darwin-arm64.zip` and `efp-desktop-darwin-arm64.release.json`, in the folder
+A Mac's two files are `efp-darwin-arm64.zip` and `efp-darwin-arm64.release.json`, in the folder
 `darwin-arm64` (§6). Its statement also says `"platform": "darwin-arm64"`; a statement that names no platform is
 the Windows app's, and one that names another platform than the place it is in is not offered.
+
+Builds before 0.10.0 named the program `efp-desktop` and their files `efp-desktop.exe`,
+`efp-desktop.release.json` and `efp-desktop-<platform>.*`. The Portal offers only the names above, so a release
+or a tools directory with the old names offers no app; installed apps of any version fetch the build from `url`
+and update to it.
 
 ## 9. Releases pulled from GitHub
 
@@ -281,7 +286,7 @@ access to GitHub.
 
 | Kind | Repository | What its latest release holds for Windows | And for a Mac |
 |---|---|---|---|
-| The app | `EFP_DESKTOP_APP_REPO` | `efp-desktop.exe` and `efp-desktop.release.json` (§8) | `efp-desktop-darwin-arm64.zip` and `efp-desktop-darwin-arm64.release.json` |
+| The app | `EFP_DESKTOP_APP_REPO` | `efp.exe` and `efp.release.json` (§8) | `efp-darwin-arm64.zip` and `efp-darwin-arm64.release.json` |
 | The tools | `EFP_DESKTOP_TOOLS_REPO` | `efp-desktop-tools-windows-amd64.zip` | `efp-desktop-tools-darwin-arm64.zip` |
 
 A release need not hold both platforms. One pull takes every platform the release has, and puts each in its place

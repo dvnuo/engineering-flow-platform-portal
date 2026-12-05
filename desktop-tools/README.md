@@ -27,14 +27,14 @@ holds a set that works, and releases move single tools forward.
 What is in this directory itself is for Windows. A Mac's files are in the
 folder `darwin-arm64` inside it: a tool that is one file is `<tool>`, with no
 ending, and a tool that is a folder is `<tool>.zip`; the app is
-`efp-desktop-darwin-arm64.zip` with `efp-desktop-darwin-arm64.release.json`
+`efp-darwin-arm64.zip` with `efp-darwin-arm64.release.json`
 ([Desktop Contract](../docs/DESKTOP_CONTRACT.md), section 6):
 
 ```text
 desktop-tools/
-  jira.exe  aws.zip  efp-desktop.exe  efp-desktop.release.json
+  jira.exe  aws.zip  efp.exe  efp.release.json
   darwin-arm64/
-    jira  aws.zip  efp-desktop-darwin-arm64.zip  efp-desktop-darwin-arm64.release.json
+    jira  aws.zip  efp-darwin-arm64.zip  efp-darwin-arm64.release.json
 ```
 
 The script below makes the Windows files only. A Mac's come from the releases
@@ -82,18 +82,18 @@ scripts/prepare-desktop-tools.sh
 
 ## The app itself
 
-`DESKTOP_APP_SOURCE` names `efp-desktop.exe` as the desktop app's own build
+`DESKTOP_APP_SOURCE` names `efp.exe` as the desktop app's own build
 made it. The Portal then offers the app: anyone who can reach the Portal
 downloads it from `/desktop/download`, and an installed app finds a newer one
 there and updates to it. Next to the program the script expects
-`efp-desktop.release.json`, the statement that build wrote (the version, the
+`efp.release.json`, the statement that build wrote (the version, the
 size, the hash); `DESKTOP_APP_RELEASE` names it when it is somewhere else. A
 statement that does not describe the program stops the run. The app checks
 its download against that size and hash
 ([Desktop Contract](../docs/DESKTOP_CONTRACT.md), section 8).
 
 ```bash
-DESKTOP_APP_SOURCE=/downloads/efp-desktop.exe scripts/prepare-desktop-tools.sh
+DESKTOP_APP_SOURCE=/downloads/efp.exe scripts/prepare-desktop-tools.sh
 ```
 
 ## Without a new image
