@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.i18n import translate
 from app.models.user import User
+from app.repositories.assistant_type_repo import AssistantTypeRepository
 from app.services.apps.access import display_name_of
 from app.services.connector_defaults_service import MODE_CUSTOM, connector_mode, group_sets
 from app.services.connector_registry import STATE_NOT_SET_UP, ConnectorSpec, list_connector_specs
@@ -77,4 +78,18 @@ def build_profile(db: Session, user: User, locale: str, platform: str = platform
         "settings_url": SETTINGS_PATH,
         "connectors": connectors,
         "tools": catalogue.offered_tools(platform),
+        "assistant_types": assistant_types(db),
     }
+
+
+def assistant_types(db: Session) -> list[dict[str, Any]]:
+    """The assistant types a member may start an agent from, in the Portal's own order.
+
+    Each one's instructions and skills are fetched from
+    ``/api/desktop/kits/{id}`` (app/services/desktop/kits.py); the branches
+    they come from are the Portal's business and are not sent.
+    """
+    return [
+        {"id": str(row.id), "name": str(row.name or ""), "description": str(row.description or ""), "icon": str(row.icon or "")}
+        for row in AssistantTypeRepository(db).list_active()
+    ]

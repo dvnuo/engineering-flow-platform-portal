@@ -710,8 +710,9 @@ def test_a_member_sees_their_computers_and_removes_one(harness):
     bobs = _sign_in(harness, harness.bob, name="BOB-PC")
 
     harness.viewer["value"] = (None, "missing_session")
+    # Whoever is not signed in is shown where to get the app, which links to the sign-in.
     signed_out = harness.client.get("/desktop/devices", follow_redirects=False)
-    assert signed_out.headers["location"] == f"/login/sso?next={quote('/desktop/devices', safe='')}"
+    assert signed_out.status_code == 302 and signed_out.headers["location"] == "/desktop/download"
 
     _as(harness, harness.alice)
     page = harness.client.get("/desktop/devices")
