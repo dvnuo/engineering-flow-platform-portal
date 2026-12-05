@@ -2852,6 +2852,7 @@
   "The Portal address is not needed here: {start} below passes it to the bridge.": "这里不需要 Portal 地址：下方的{start}会把地址传给桥接程序。",
   "The Portal cannot read this repository": "Portal 无法读取这个仓库",
   "The Portal could not be reached. Check your connection and try again.": "无法连接 Portal。请检查网络后重试。",
+  "The Portal is busy preparing instructions and skills. Try again in a moment.": "Portal 正忙于准备指令和技能，请稍后再试。",
   "The Portal only reads this repository: the app changes when someone pushes to it and deploys.": "Portal 只读取这个仓库：有人向仓库推送代码并部署后，应用才会改变。",
   "The Portal restarted while this deployment was being prepared. Deploy again.": "这次部署还在准备时 Portal 重启了。请重新部署。",
   "The presets members choose from in simple mode. Each one fixes the behavior and skill branches, so a member only has to pick a type and a name.": "成员在简单模式下可选的预设。每个预设都固定了行为和技能分支，成员只需选择类型并起个名字。",

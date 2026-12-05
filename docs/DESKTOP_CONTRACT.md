@@ -334,19 +334,26 @@ A kit is what a hosted assistant of that type is given when its pod starts:
 - `AGENTS.md` and the `instructions` folder of the agent settings repository (`DEFAULT_AGENT_SETTINGS_REPO_URL`,
   under `DEFAULT_AGENT_SETTINGS_REPO_SUBDIR`), at the type's agent settings branch;
 - the skills repository (`DEFAULT_SKILL_REPO_URL`, under `DEFAULT_SKILL_REPO_SUBDIR`) at the type's skill branch,
-  whole, under `skills/`, without what belongs to the repository itself (names that start with a dot).
+  whole, under `skills/`, without what belongs to the repository itself (what is at its top under a name that
+  starts with a dot: `.github`, `.gitignore`).
 
 A type that names no branch uses the Portal's default one. The files are passed on as they are, regular files
-only. Making a skill fit the program that runs it is the app's business, as it is the hosted runtimes'.
+only. A file whose name not every computer can write (a colon, a name Windows keeps for a device, a dot at the
+end) is left out. Making a skill fit the program that runs it is the app's business, as it is the hosted
+runtimes'.
 
-`ETag` names the content: the two commits the kit was made from. The app keeps the kit it has and asks with
-`If-None-Match`; `304` says it is current. A branch that moved is noticed within a minute.
+`ETag` names the content: the two commits the kit was made from, and what the Portal takes of them (the
+repositories and folders it is set to read). The app keeps the kit it has and asks with `If-None-Match`; `304`
+says it is current. A branch that moved is noticed within a minute.
 
 The Portal reads both repositories with its own token and by its own route to GitHub, the ones it reads the
 repositories of apps with (`APPS_GIT_AUTH_PAT`, empty: `GIT_REPO_AUTH_PAT`), so no member's computer needs access
-to them. A kit that cannot be made (no repository named, a branch that is gone, GitHub out of reach, more than
-128 MB or 5000 files) is answered **502** with `{"detail": "…"}`, in words for the member. A pod keeps the kits it
-built in its temporary folder, a dozen at most.
+to them. A kit that cannot be made (no repository named, a branch that is gone, GitHub out of reach, a download
+that is no archive, more than 128 MB or 5000 files) is answered **502** with `{"detail": "…"}`, in words for the
+member. The words do not say which repository, branch or account it was: that is in the Portal's log. A kit that
+could not be made is not tried again for half a minute, and the Portal makes a few kits at a time: asked for
+more, it answers **502** saying it is busy, and the app keeps the kit it has. A pod keeps the kits it built in
+its temporary folder, a dozen at most.
 
 ## 11. Apps and tasks
 

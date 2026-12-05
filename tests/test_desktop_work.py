@@ -12,6 +12,7 @@ from app.config import get_settings
 from app.models.agent import Agent
 from app.models.agent_task import AgentTask
 from app.models.assistant_type import AssistantType
+from app.repositories.agent_task_repo import AgentTaskRepository
 from app.services.apps.errors import RefNotFound, SourceUnavailable
 from app.services.desktop import kits
 from test_desktop_client import (  # noqa: F401 - the fixture, and the helpers that sign an app in
@@ -194,7 +195,7 @@ def test_a_kit_is_the_types_instructions_and_skills_and_nothing_else(harness, re
     token = _sign_in(harness, harness.alice)
     answer = harness.client.get(f"/api/desktop/kits/{dev.id}", headers=_bearer(token))
     assert answer.status_code == 200 and answer.headers["content-type"] == "application/zip"
-    assert answer.headers["etag"] == f'"{AGENTS_SHA[:12]}-{SKILLS_SHA[:12]}"'
+    assert answer.headers["etag"].startswith(f'"{AGENTS_SHA[:12]}-{SKILLS_SHA[:12]}-')
     assert answer.headers["cache-control"] == "no-store"
     with zipfile.ZipFile(io.BytesIO(answer.content)) as kit:
         assert sorted(kit.namelist()) == [
@@ -220,13 +221,18 @@ def test_an_app_that_has_the_kit_is_told_so_and_gets_the_next_one_when_a_branch_
 
     same = harness.client.get(f"/api/desktop/kits/{dev.id}", headers={**_bearer(token), "If-None-Match": first.headers["etag"]})
     assert same.status_code == 304 and same.content == b"" and same.headers["etag"] == first.headers["etag"]
-    # Built once: neither repository was downloaded again.
+    # Built once: neither repository was downloaded again, and within the minute GitHub was not even asked.
     assert [call for call in repositories.calls if call[0] == "download_tarball"] == downloads
+    assert len([call for call in repositories.calls if call[0] == "resolve_ref"]) == 2
+    # A proxy on the way may have marked the name as a weak one, and an app may ask for any.
+    for held in ("W/" + first.headers["etag"], '"other", ' + first.headers["etag"], "*"):
+        assert harness.client.get(f"/api/desktop/kits/{dev.id}", headers={**_bearer(token), "If-None-Match": held}).status_code == 304
+    assert harness.client.get(f"/api/desktop/kits/{dev.id}", headers={**_bearer(token), "If-None-Match": '"other"'}).status_code == 200
 
     repositories.branches[("engineering-flow-platform-skills", "dev")] = NEWER_SKILLS_SHA
     kits.forget()  # as a minute later
     moved = harness.client.get(f"/api/desktop/kits/{dev.id}", headers={**_bearer(token), "If-None-Match": first.headers["etag"]})
-    assert moved.status_code == 200 and moved.headers["etag"] == f'"{AGENTS_SHA[:12]}-{NEWER_SKILLS_SHA[:12]}"'
+    assert moved.status_code == 200 and moved.headers["etag"].startswith(f'"{AGENTS_SHA[:12]}-{NEWER_SKILLS_SHA[:12]}-')
     with zipfile.ZipFile(io.BytesIO(moved.content)) as kit:
         assert "skills/write-tests/skill.md" in kit.namelist() and "skills/review-pull-request/skill.md" not in kit.namelist()
 
@@ -250,33 +256,110 @@ def test_a_kit_needs_a_signed_in_member_and_a_type_in_use(harness, repositories)
     assert harness.client.get(f"/api/desktop/kits/{dev.id}", headers=_bearer(token)).status_code == 401
 
 
-def test_a_kit_that_cannot_be_made_says_why(harness, repositories):
-    dev = _add_type(harness, skill_branch="gone")
+def test_a_kit_that_cannot_be_made_says_so_without_the_portals_own_business(harness, repositories, caplog):
+    dev = _add_type(harness, skill_branch="release/secret-branch")
     token = _sign_in(harness, harness.alice)
-    missing = harness.client.get(f"/api/desktop/kits/{dev.id}", headers=_bearer(token))
-    assert missing.status_code == 502 and "gone" in missing.json()["detail"]
+    with caplog.at_level("WARNING"):
+        missing = harness.client.get(f"/api/desktop/kits/{dev.id}", headers=_bearer(token))
+    assert missing.status_code == 502 and missing.json()["detail"] == kits.UNREADABLE
+    # Which branch of which repository it was is for whoever reads the Portal's log, not for every member's app.
+    assert "secret-branch" not in missing.text and "engineering-flow-platform-skills" not in missing.text
+    assert "secret-branch" in caplog.text
 
     reachable = _add_type(harness, "Other")
     repositories.fail["download_tarball"] = SourceUnavailable(reason="HTTP 503")
     away = harness.client.get(f"/api/desktop/kits/{reachable.id}", headers=_bearer(token))
-    assert away.status_code == 502 and "503" in away.json()["detail"]
-    # Nothing half-made is kept: the next try builds it.
+    assert away.status_code == 502 and "503" not in away.text
+    # GitHub is not asked again at once for a kit that could not be made, however many apps ask.
     repositories.fail.clear()
+    asked = len(repositories.calls)
+    assert harness.client.get(f"/api/desktop/kits/{reachable.id}", headers=_bearer(token)).status_code == 502
+    assert len(repositories.calls) == asked
+    # Nothing half-made is kept: half a minute later the next try builds it.
+    kits.forget()
     assert harness.client.get(f"/api/desktop/kits/{reachable.id}", headers=_bearer(token)).status_code == 200
 
 
+def test_a_download_that_is_no_archive_is_no_kit_and_no_error_page(harness, repositories):
+    repositories.trees[SKILLS_SHA] = repositories.trees[SKILLS_SHA][:40]  # cut short on the way
+    dev = _add_type(harness)
+    token = _sign_in(harness, harness.alice)
+    broken = harness.client.get(f"/api/desktop/kits/{dev.id}", headers=_bearer(token))
+    assert broken.status_code == 502 and broken.json()["detail"] == kits.UNREADABLE
+
+
+def test_a_kit_has_its_limits(harness, repositories, monkeypatch):
+    dev = _add_type(harness)
+    token = _sign_in(harness, harness.alice)
+    for limit, most in (("MAX_KIT_FILES", 2), ("MAX_KIT_BYTES", 20), ("MAX_SOURCE_ENTRIES", 3)):
+        kits.forget()
+        with monkeypatch.context() as lowered:
+            lowered.setattr(kits, limit, most)
+            refused = harness.client.get(f"/api/desktop/kits/{dev.id}", headers=_bearer(token))
+        assert refused.status_code == 502 and refused.json()["detail"] == kits.TOO_LARGE, limit
+    kits.forget()
+    assert harness.client.get(f"/api/desktop/kits/{dev.id}", headers=_bearer(token)).status_code == 200
+
+
+def test_only_so_many_kits_are_made_at_a_time(harness, repositories):
+    dev = _add_type(harness)
+    token = _sign_in(harness, harness.alice)
+    taken = [kits._slots.acquire(blocking=False) for _ in range(kits.BUILDERS)]
+    try:
+        assert all(taken)
+        busy = harness.client.get(f"/api/desktop/kits/{dev.id}", headers=_bearer(token))
+        assert busy.status_code == 502 and busy.json()["detail"] == kits.BUSY
+        assert repositories.calls == []
+    finally:
+        for _ in taken:
+            kits._slots.release()
+    # Being busy is not remembered as a failure of the kit.
+    assert harness.client.get(f"/api/desktop/kits/{dev.id}", headers=_bearer(token)).status_code == 200
+
+
 def test_a_kit_takes_the_folder_the_portal_reads_of_each_repository(harness, repositories, monkeypatch):
+    dev = _add_type(harness)
+    token = _sign_in(harness, harness.alice)
+    whole = harness.client.get(f"/api/desktop/kits/{dev.id}", headers=_bearer(token)).headers["etag"]
+
     monkeypatch.setattr(get_settings(), "default_skill_repo_subdir", "packs/dev/")
     repositories.trees[SKILLS_SHA] = _tarball(
         "dvnuo-skills-bbbbbbb",
         {"packs/dev/triage/SKILL.md": b"---\nname: triage\n---\n", "packs/ops/deploy/SKILL.md": b"---\nname: deploy\n---\n"},
     )
-    dev = _add_type(harness)
-    token = _sign_in(harness, harness.alice)
-    answer = harness.client.get(f"/api/desktop/kits/{dev.id}", headers=_bearer(token))
+    answer = harness.client.get(f"/api/desktop/kits/{dev.id}", headers={**_bearer(token), "If-None-Match": whole})
+    # The same two commits, another folder of them: another kit, so an app that holds the first one gets this one.
+    assert answer.status_code == 200 and answer.headers["etag"] != whole
     with zipfile.ZipFile(io.BytesIO(answer.content)) as kit:
         skills = [name for name in kit.namelist() if name.startswith("skills/")]
     assert skills == ["skills/triage/SKILL.md"]
+
+    # A folder that leaves the repository is refused, as it is for a hosted assistant: not the whole repository instead.
+    monkeypatch.setattr(get_settings(), "default_skill_repo_subdir", "../elsewhere")
+    assert harness.client.get(f"/api/desktop/kits/{dev.id}", headers=_bearer(token)).status_code == 502
+
+
+def test_names_that_a_members_computer_cannot_write_are_left_out(harness, repositories):
+    repositories.trees[SKILLS_SHA] = _tarball(
+        "dvnuo-skills-bbbbbbb",
+        {
+            "triage/SKILL.md": b"---\nname: triage\n---\n",
+            "triage/notes/.keep": b"",
+            "triage/C:/Windows/evil.txt": b"x",
+            "triage/a:stream": b"x",
+            "triage/CON.md": b"x",
+            "triage/trailing.": b"x",
+            "triage/back\\slash.md": b"x",
+            "triage/caf\udce9.md": b"x",
+            "../outside.md": b"x",
+        },
+    )
+    dev = _add_type(harness)
+    token = _sign_in(harness, harness.alice)
+    answer = harness.client.get(f"/api/desktop/kits/{dev.id}", headers=_bearer(token))
+    assert answer.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(answer.content)) as kit:
+        assert [name for name in kit.namelist() if name.startswith("skills/")] == ["skills/triage/SKILL.md", "skills/triage/notes/.keep"]
 
 
 # --- apps and tasks --------------------------------------------------------------------
@@ -321,10 +404,11 @@ def test_tasks_are_the_members_own_newest_first(harness):
     harness.db.commit()
     now = datetime.utcnow().replace(microsecond=0)
 
-    def add(owner, title, status, age):
+    def add(owner, title, status, age, visibility="private"):
         task = AgentTask(
             assignee_agent_id=assistant.id, source="portal", task_type="agent_async_task", title=title, status=status,
             owner_user_id=owner.id, created_at=now - timedelta(hours=age + 1), updated_at=now - timedelta(hours=age),
+            visibility=visibility,
         )
         harness.db.add(task)
         harness.db.commit()
@@ -333,6 +417,10 @@ def test_tasks_are_the_members_own_newest_first(harness):
     old = add(harness.alice, "Review   the\nlogin change", "done", 5)
     new = add(harness.alice, None, "running", 1)
     add(harness.bob, "Bob's own", "queued", 0)
+    shared = add(harness.bob, "Bob's, for his group to read", "queued", 0, visibility="public")
+    # Alice may read that one on the Portal. The app lists her own.
+    readable = AgentTaskRepository(harness.db).list_visible_to_user_summaries(user_id=harness.alice.id)
+    assert shared.id in [task["id"] for task in readable]
 
     token = _sign_in(harness, harness.alice)
     answer = harness.client.get("/api/desktop/tasks", headers=_bearer(token)).json()

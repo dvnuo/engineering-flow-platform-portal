@@ -171,6 +171,15 @@ def _when(value) -> str:
     return value.isoformat(timespec="seconds") + "Z" if value is not None else ""
 
 
+def _names(header: str, etag: str) -> bool:
+    """Whether an ``If-None-Match`` header names this content: any of its values, a weak one too, or ``*``."""
+    for value in header.split(","):
+        value = value.strip()
+        if value == "*" or value.removeprefix("W/") == etag:
+            return True
+    return False
+
+
 @router.get("/kits/{type_id}")
 def download_kit(type_id: str, request: Request, caller: DesktopCaller = Depends(desktop_caller), db: Session = Depends(get_db)):
     """The instructions and skills of one assistant type, as a zip (app/services/desktop/kits.py).
@@ -181,14 +190,19 @@ def download_kit(type_id: str, request: Request, caller: DesktopCaller = Depends
     row = AssistantTypeRepository(db).get_by_id(type_id)
     if row is None or not row.is_active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=N_("Not found"))
+    found = row.id
     try:
-        name, path = kits.archive(db, row)
+        agents, skills = kits.parts_of(row)
+        source = kits.source_for(db)
+        # Making a kit may wait for GitHub: the request holds no database connection while it does.
+        db.close()
+        name, path = kits.archive(agents, skills, source)
     except kits.KitUnavailable as exc:
-        logger.warning("desktop: no kit for assistant type %s: %s", row.id, exc)
+        logger.warning("desktop: no kit for assistant type %s: %s", found, exc)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     etag = f'"{name}"'
     headers = {"ETag": etag, **NO_STORE}
-    if etag in {value.strip() for value in (request.headers.get("if-none-match") or "").split(",")}:
+    if _names(request.headers.get("if-none-match") or "", etag):
         return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
     return FileResponse(path, media_type="application/zip", filename=f"kit-{name}.zip", headers=headers)
 
