@@ -2,15 +2,16 @@
 
 The deployment puts the app next to the tools (``EFP_DESKTOP_TOOLS_DIR``):
 ``efp-desktop.exe``, and ``efp-desktop.release.json``, the statement its build
-made about it: the version, the program's size and SHA-256, and a signature
-over the version and the hash. The Portal hands both on and holds no key. The
-app checks the signature against the key it was built with, so a Portal whose
-files were changed cannot make an app install anything.
+pipeline wrote about it: the version and the program's size and SHA-256. The
+Portal hands both on. The app installs a build that is newer than itself and
+checks the download against that size and hash, so the Portal is trusted for
+the app's builds as it is for the tools: what it offers is what installed apps
+run.
 
 Those two are the Windows app. A Mac's is a zip of the app,
 ``efp-desktop-darwin-arm64.zip``, with ``efp-desktop-darwin-arm64.release.json``,
 in the folder ``darwin-arm64`` (app/services/desktop/platforms.py). Its
-statement also names the platform, which is signed with the rest.
+statement also names the platform.
 
 A statement that does not describe the file beside it, or is for another
 platform, is not offered.
@@ -27,7 +28,6 @@ sign-in.
 
 from __future__ import annotations
 
-import base64
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -52,7 +52,6 @@ class Release:
     version: str
     size: int
     sha256: str
-    signature: str
     path: Path
     platform: str = platforms.DEFAULT
 
@@ -101,7 +100,7 @@ def read(base: Path, platform: str = platforms.DEFAULT) -> Optional[Release]:
         return None
     if not isinstance(said, dict):
         return None
-    version, signature, claimed = said.get("version"), said.get("signature"), said.get("sha256")
+    version, claimed = said.get("version"), said.get("sha256")
     if version_key(version) is None:
         return None
     # A statement from before there was a second platform names none, and is the Windows app's.
@@ -111,13 +110,7 @@ def read(base: Path, platform: str = platforms.DEFAULT) -> Optional[Release]:
         return None
     if isinstance(said.get("size"), bool) or said.get("size") != size:
         return None
-    try:
-        # An Ed25519 signature is 64 bytes. Whether it is the right one is the app's to judge.
-        if not isinstance(signature, str) or len(base64.b64decode(signature, validate=True)) != 64:
-            return None
-    except ValueError:
-        return None
-    return Release(version=version.strip(), size=size, sha256=digest, signature=signature, path=program, platform=platform)
+    return Release(version=version.strip(), size=size, sha256=digest, path=program, platform=platform)
 
 
 def minimum_version() -> str:

@@ -82,7 +82,7 @@ def app_file(platform: str) -> str:
 
 
 def statement_file(platform: str) -> str:
-    """The statement the app's build signed about ``app_file``."""
+    """The statement the app's build pipeline wrote about ``app_file``."""
     return "efp-desktop.release.json" if platform == WINDOWS else f"efp-desktop-{platform}.release.json"
 
 

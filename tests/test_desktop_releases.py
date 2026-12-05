@@ -1,6 +1,5 @@
 """An administrator pulls the desktop app and its tools from their GitHub releases, and the Portal offers them."""
 
-import base64
 import hashlib
 import io
 import json
@@ -24,7 +23,6 @@ from app.services.desktop import catalogue, platforms, pull, release as app_rele
 TOKEN = "portal-token"
 API = "api.github.test"
 FILES = "objects.github.test"
-SIGNATURE = base64.b64encode(b"s" * 64).decode()
 
 IMAGE_JIRA = b"MZ jira from the image"
 IMAGE_AWS = b"PK\x03\x04 aws from the image"
@@ -37,7 +35,7 @@ def _sha(data: bytes) -> str:
 
 
 def _statement(program: bytes, version: str, **changed) -> bytes:
-    said = {"version": version, "size": len(program), "sha256": _sha(program), "signature": SIGNATURE}
+    said = {"version": version, "size": len(program), "sha256": _sha(program)}
     said.update(changed)
     return json.dumps(said).encode()
 
@@ -214,7 +212,7 @@ def test_an_administrator_pulls_the_app_and_members_get_it_from_the_portal(porta
 
     offered = portal.client.get("/api/desktop/release").json()
     program = f"MZ efp desktop 0.5.1".encode()
-    assert (offered["version"], offered["sha256"], offered["signature"]) == ("0.5.1", _sha(program), SIGNATURE)
+    assert (offered["version"], offered["sha256"]) == ("0.5.1", _sha(program))
     assert portal.client.get(offered["url"]).content == program
 
     card = _card(_page(portal), "app")

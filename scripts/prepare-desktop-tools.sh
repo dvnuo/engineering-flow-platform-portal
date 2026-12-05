@@ -27,7 +27,7 @@
 # The app itself is offered the same way, for members to get it and to update:
 #
 #   DESKTOP_APP_SOURCE          efp-desktop.exe, as its own build made it
-#   DESKTOP_APP_RELEASE         the statement that build signed about it; by default
+#   DESKTOP_APP_RELEASE         the statement that build wrote about it; by default
 #                               efp-desktop.release.json next to the program
 #
 # The statement must describe the program, or the run stops. That needs Python.
@@ -215,7 +215,7 @@ stage_provided() {
   log "$name: staged from $source"
 }
 
-# The app itself, with the statement its build signed. The Portal offers the
+# The app itself, with the statement its build wrote. The Portal offers the
 # two together or not at all, so one that does not fit the other stops the run.
 stage_app() {
   local source="${DESKTOP_APP_SOURCE:-}" statement="${DESKTOP_APP_RELEASE:-}"
@@ -233,7 +233,6 @@ stage_app() {
   [[ -f "$statement" ]] || die "efp-desktop: the build's release statement is missing: $statement"
   need_python
   "$PYTHON" - "$source" "$statement" <<'PY' || die "efp-desktop: the release statement does not describe this program: $statement"
-import base64
 import hashlib
 import json
 import os
@@ -253,7 +252,6 @@ try:
         and re.fullmatch(r"\d{1,6}(\.\d{1,6}){1,3}", str(said.get("version", ""))) is not None
         and said.get("sha256") == digest.hexdigest()
         and said.get("size") == os.path.getsize(program)
-        and len(base64.b64decode(str(said.get("signature", "")), validate=True)) == 64
     )
 except (OSError, ValueError):
     fits = False

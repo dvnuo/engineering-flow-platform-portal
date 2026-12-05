@@ -262,7 +262,7 @@ def list_tasks(caller: DesktopCaller = Depends(desktop_caller), db: Session = De
 
 @router.get("/release")
 def read_release(request: Request):
-    """The build of the app itself that members update to, as its own build signed it. No sign-in."""
+    """The build of the app itself that members update to, as its build pipeline described it. No sign-in."""
     found = app_release.current(asked_platform(request))
     if found is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=N_("Not found"))
@@ -271,7 +271,6 @@ def read_release(request: Request):
             "version": found.version,
             "size": found.size,
             "sha256": found.sha256,
-            "signature": found.signature,
             "minimum": app_release.minimum_version(),
             "platform": found.platform,
             "url": f"/api/desktop/release/{found.path.name}",

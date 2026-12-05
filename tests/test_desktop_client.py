@@ -746,18 +746,17 @@ def test_the_account_menu_links_to_the_computers_only_where_there_is_a_desktop_s
 # --- the app itself ----------------------------------------------------------------------------
 
 APP_EXE = b"MZ efp desktop 0.5.0"
-SIGNATURE = base64.b64encode(b"s" * 64).decode()
 
 
 def _offer_app(tools, version="0.5.0", program=APP_EXE, **changed):
     (tools / app_release.APP_FILE).write_bytes(program)
-    statement = {"version": version, "size": len(program), "sha256": hashlib.sha256(program).hexdigest(), "signature": SIGNATURE}
+    statement = {"version": version, "size": len(program), "sha256": hashlib.sha256(program).hexdigest()}
     statement.update(changed)
     (tools / app_release.RELEASE_FILE).write_text(json.dumps(statement), encoding="utf-8")
     catalogue.reset_digests()
 
 
-def test_the_app_itself_is_offered_as_its_build_signed_it_without_a_sign_in(harness):
+def test_the_app_itself_is_offered_as_its_build_described_it_without_a_sign_in(harness):
     assert harness.client.get("/api/desktop/release").status_code == 404
     assert harness.client.get(f"/api/desktop/release/{app_release.APP_FILE}").status_code == 404
 
@@ -768,7 +767,6 @@ def test_the_app_itself_is_offered_as_its_build_signed_it_without_a_sign_in(harn
         "version": "0.5.0",
         "size": len(APP_EXE),
         "sha256": hashlib.sha256(APP_EXE).hexdigest(),
-        "signature": SIGNATURE,
         "minimum": "",
         "platform": "windows-amd64",
         "url": "/api/desktop/release/efp-desktop.exe",
@@ -780,6 +778,13 @@ def test_the_app_itself_is_offered_as_its_build_signed_it_without_a_sign_in(harn
     assert app_release.APP_FILE.removesuffix(".exe") not in {spec.name for spec in catalogue.TOOL_SPECS}
 
 
+def test_the_signature_of_a_statement_from_before_0_9_is_left_out(harness):
+    _offer_app(harness.tools, signature=base64.b64encode(b"s" * 64).decode())
+    answer = harness.client.get("/api/desktop/release")
+    assert answer.status_code == 200 and answer.json()["version"] == "0.5.0"
+    assert "signature" not in answer.json()
+
+
 @pytest.mark.parametrize(
     "changed",
     [
@@ -789,9 +794,6 @@ def test_the_app_itself_is_offered_as_its_build_signed_it_without_a_sign_in(harn
         {"version": "newest"},
         {"version": "1"},
         {"version": 5},
-        {"signature": base64.b64encode(b"short").decode()},
-        {"signature": "not base64 !"},
-        {"signature": None},
     ],
 )
 def test_a_statement_that_does_not_describe_the_program_is_not_offered(harness, changed):
@@ -889,7 +891,7 @@ def _offer_mac_app(tools, version="0.6.1", program=MAC_APP, **changed):
     home = tools / MAC
     home.mkdir(exist_ok=True)
     (home / MAC_APP_FILE).write_bytes(program)
-    statement = {"version": version, "platform": MAC, "size": len(program), "sha256": hashlib.sha256(program).hexdigest(), "signature": SIGNATURE}
+    statement = {"version": version, "platform": MAC, "size": len(program), "sha256": hashlib.sha256(program).hexdigest()}
     statement.update(changed)
     (home / MAC_RELEASE_FILE).write_text(json.dumps(statement), encoding="utf-8")
     catalogue.reset_digests()
@@ -963,7 +965,6 @@ def test_the_mac_app_is_offered_beside_the_windows_one_each_under_its_own_name(h
         "version": "0.6.1",
         "size": len(MAC_APP),
         "sha256": hashlib.sha256(MAC_APP).hexdigest(),
-        "signature": SIGNATURE,
         "minimum": "",
         "platform": MAC,
         "url": f"/api/desktop/release/{MAC_APP_FILE}",
