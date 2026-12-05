@@ -30,7 +30,7 @@ from app.i18n import N_
 from app.security.session_cookie import cookies_are_hardened
 from app.services.apps.access import display_name_of
 from app.services.authorization import is_system_admin
-from app.services.desktop import catalogue, pull, release as app_release, signin, store, tokens
+from app.services.desktop import catalogue, platforms, pull, release as app_release, signin, store, tokens
 import app.web as portal_web
 
 logger = logging.getLogger(__name__)
@@ -210,8 +210,11 @@ def _devices(request: Request, *, removed: bool = False) -> Response:
             "username": display_name_of(user),
             "removed": removed,
             "idle_days": tokens.IDLE_DAYS,
-            "app_release": app_release.current(),
-            "app_release_url": f"/api/desktop/release/{app_release.APP_FILE}",
+            "downloads": [
+                {"platform": found.platform, "label": platforms.label(found.platform), "version": found.version, "url": f"/api/desktop/release/{found.path.name}"}
+                for found in (app_release.current(platform) for platform in platforms.PLATFORMS)
+                if found is not None
+            ],
             "releases_path": RELEASES_PATH if is_system_admin(user) else "",
         },
     )
@@ -280,21 +283,28 @@ def _release_card(kind: str) -> dict:
         "latest": looked.found,
         "latest_failed": looked.failed,
         "job": pull.job(kind),
-        "version": "",
-        "count": 0,
+        # What members get, for each platform: the app's version, or how many tools.
+        "offered": [],
+        "anything": False,
         "built_in": 0,
         "image": False,  # whether the image holds one of its own, to go back to
     }
     image = catalogue.tools_dir()
-    if kind == store.APP:
-        offered = app_release.current()
-        card["version"] = offered.version if offered is not None else ""
-        card["image"] = image is not None and app_release.read(image) is not None
-    else:
-        pulled = store.current_dir(store.TOOLS)
-        files = [found[0] for found in (catalogue.tool_file(spec.name) for spec in catalogue.TOOL_SPECS) if found is not None]
-        card["count"] = len(files)
-        card["built_in"] = sum(1 for path in files if path.parent != pulled)
+    pulled = store.current_dir(store.TOOLS)
+    for platform in platforms.PLATFORMS:
+        line = {"platform": platform, "label": platforms.label(platform), "version": "", "count": 0}
+        if kind == store.APP:
+            offered = app_release.current(platform)
+            line["version"] = offered.version if offered is not None else ""
+            card["image"] = card["image"] or (image is not None and app_release.read(image, platform) is not None)
+        else:
+            files = [found[0] for found in (catalogue.tool_file(spec.name, platform) for spec in catalogue.TOOL_SPECS) if found is not None]
+            line["count"] = len(files)
+            here = platforms.folder(pulled, platform) if pulled is not None else None
+            card["built_in"] += sum(1 for path in files if path.parent != here)
+        card["anything"] = card["anything"] or bool(line["version"] or line["count"])
+        card["offered"].append(line)
+    if kind == store.TOOLS:
         card["image"] = image is not None and catalogue.holds_tools(image)
     return card
 

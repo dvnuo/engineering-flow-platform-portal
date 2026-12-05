@@ -769,6 +769,7 @@ def test_the_app_itself_is_offered_as_its_build_signed_it_without_a_sign_in(harn
         "sha256": hashlib.sha256(APP_EXE).hexdigest(),
         "signature": SIGNATURE,
         "minimum": "",
+        "platform": "windows-amd64",
         "url": "/api/desktop/release/efp-desktop.exe",
     }
     program = harness.client.get(answer.json()["url"])
@@ -871,6 +872,146 @@ def test_the_computers_page_offers_the_app_when_the_portal_has_it(harness):
     page = harness.client.get("/desktop/devices").text
     assert 'href="/api/desktop/release/efp-desktop.exe"' in page and "data-desktop-download" in page
     assert "Download EFP Desktop 0.6.1 for Windows" in page
+
+
+# --- a Mac --------------------------------------------------------------------------------------
+
+MAC = "darwin-arm64"
+MAC_JIRA = b"\xcf\xfa\xed\xfe jira for a Mac"
+MAC_AWS = b"PK\x03\x04 aws folder for a Mac"
+MAC_APP = b"PK\x03\x04 EFP Desktop.app"
+MAC_APP_FILE = "efp-desktop-darwin-arm64.zip"
+MAC_RELEASE_FILE = "efp-desktop-darwin-arm64.release.json"
+
+
+def _offer_mac_app(tools, version="0.6.1", program=MAC_APP, **changed):
+    home = tools / MAC
+    home.mkdir(exist_ok=True)
+    (home / MAC_APP_FILE).write_bytes(program)
+    statement = {"version": version, "platform": MAC, "size": len(program), "sha256": hashlib.sha256(program).hexdigest(), "signature": SIGNATURE}
+    statement.update(changed)
+    (home / MAC_RELEASE_FILE).write_text(json.dumps(statement), encoding="utf-8")
+    catalogue.reset_digests()
+
+
+def test_a_mac_gets_the_tools_of_its_own_folder_and_windows_what_it_always_got(harness):
+    token = _sign_in(harness, harness.alice)
+    windows = _profile(harness, token)["tools"]
+    # Nothing for a Mac yet: its profile is there, and lists no tools.
+    mac = harness.client.get(f"/api/desktop/profile?platform={MAC}", headers=_bearer(token))
+    assert mac.status_code == 200 and mac.json()["tools"] == []
+    assert harness.client.get(f"/api/desktop/tools/jira?platform={MAC}", headers=_bearer(token)).status_code == 404
+
+    home = harness.tools / MAC
+    home.mkdir()
+    (home / "jira").write_bytes(MAC_JIRA)
+    (home / "aws.zip").write_bytes(MAC_AWS)
+    (home / "confluence.exe").write_bytes(b"MZ a Windows name in the Mac's folder is nobody's")
+    tools = {tool["name"]: tool for tool in harness.client.get(f"/api/desktop/profile?platform={MAC}", headers=_bearer(token)).json()["tools"]}
+    assert list(tools) == ["jira", "aws"]
+    assert tools["jira"] == {
+        "name": "jira",
+        "about": catalogue.tool_spec("jira").about,
+        "hidden": False,
+        "config": True,
+        "size": len(MAC_JIRA),
+        "sha256": hashlib.sha256(MAC_JIRA).hexdigest(),
+        "archive": "",
+        "entry": "",
+        "url": f"/api/desktop/tools/jira?platform={MAC}",
+    }
+    assert (tools["aws"]["archive"], tools["aws"]["url"]) == ("zip", f"/api/desktop/tools/aws?platform={MAC}")
+    assert harness.client.get(tools["jira"]["url"], headers=_bearer(token)).content == MAC_JIRA
+    assert harness.client.get(tools["aws"]["url"], headers=_bearer(token)).content == MAC_AWS
+    assert harness.client.get(tools["jira"]["url"]).status_code == 401
+
+    # A Windows app asks as it always did and gets what it always got.
+    assert _profile(harness, token)["tools"] == windows
+    assert harness.client.get("/api/desktop/tools/jira", headers=_bearer(token)).content == JIRA_EXE
+    assert harness.client.get("/api/desktop/tools/jira?platform=windows-amd64", headers=_bearer(token)).content == JIRA_EXE
+
+    # A platform the Portal does not know has nothing here, and names no path.
+    for address in (
+        "/api/desktop/profile?platform=linux-amd64",
+        "/api/desktop/tools/jira?platform=linux-amd64",
+        "/api/desktop/tools/jira?platform=..%2Fdarwin-arm64",
+        "/api/desktop/tools/jira?platform=darwin-arm64%2F..",
+        "/api/desktop/release?platform=linux-amd64",
+    ):
+        assert harness.client.get(address, headers=_bearer(token)).status_code == 404, address
+
+
+def test_a_portal_with_tools_for_a_mac_only_has_a_desktop_side(harness, monkeypatch, tmp_path):
+    only_mac = tmp_path / "only-mac"
+    (only_mac / MAC).mkdir(parents=True)
+    monkeypatch.setattr(get_settings(), "desktop_tools_dir", str(only_mac))
+    assert catalogue.desktop_enabled() is False
+    (only_mac / MAC / "jira").write_bytes(MAC_JIRA)
+    assert catalogue.desktop_enabled() is True
+    assert catalogue.offered_tools() == [] and [tool["name"] for tool in catalogue.offered_tools(MAC)] == ["jira"]
+
+
+def test_the_mac_app_is_offered_beside_the_windows_one_each_under_its_own_name(harness):
+    assert harness.client.get(f"/api/desktop/release?platform={MAC}").status_code == 404
+    assert harness.client.get(f"/api/desktop/release/{MAC_APP_FILE}").status_code == 404
+
+    _offer_app(harness.tools)
+    _offer_mac_app(harness.tools)
+    answer = harness.client.get(f"/api/desktop/release?platform={MAC}")
+    assert answer.status_code == 200 and answer.json() == {
+        "version": "0.6.1",
+        "size": len(MAC_APP),
+        "sha256": hashlib.sha256(MAC_APP).hexdigest(),
+        "signature": SIGNATURE,
+        "minimum": "",
+        "platform": MAC,
+        "url": f"/api/desktop/release/{MAC_APP_FILE}",
+    }
+    download = harness.client.get(answer.json()["url"])
+    assert download.status_code == 200 and download.content == MAC_APP
+    assert f'filename="{MAC_APP_FILE}"' in download.headers["content-disposition"]
+    # The Windows app's answer is its own.
+    assert harness.client.get("/api/desktop/release").json()["version"] == "0.5.0"
+    assert harness.client.get("/api/desktop/release/efp-desktop.exe").content == APP_EXE
+    for name in (MAC_RELEASE_FILE, "efp-desktop.release.json", "jira.exe", "efp-desktop-linux-amd64.zip", "..%2Fsecret.txt"):
+        assert harness.client.get(f"/api/desktop/release/{name}").status_code == 404, name
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"platform": "windows-amd64"},
+        {"platform": ""},
+        {"platform": None},
+        {"platform": "darwin-amd64"},
+        {"sha256": "0" * 64},
+        {"version": "newest"},
+    ],
+)
+def test_a_statement_for_another_platform_is_not_the_macs(harness, changed):
+    _offer_mac_app(harness.tools, **changed)
+    assert app_release.current(MAC) is None
+    assert harness.client.get(f"/api/desktop/release?platform={MAC}").status_code == 404
+    assert harness.client.get(f"/api/desktop/release/{MAC_APP_FILE}").status_code == 404
+
+
+def test_a_statement_that_names_a_mac_is_not_the_windows_apps(harness):
+    _offer_app(harness.tools, platform=MAC)
+    assert app_release.current() is None
+    _offer_app(harness.tools, platform="windows-amd64")
+    assert app_release.current().version == "0.5.0"
+
+
+def test_the_computers_page_offers_each_platforms_app(harness):
+    _as(harness, harness.alice)
+    _offer_mac_app(harness.tools, version="0.6.2")
+    page = harness.client.get("/desktop/devices").text
+    assert f'href="/api/desktop/release/{MAC_APP_FILE}"' in page and "Download EFP Desktop 0.6.2 for Mac" in page
+    assert "for Windows" not in page
+    _offer_app(harness.tools, version="0.6.1")
+    page = harness.client.get("/desktop/devices").text
+    assert "Download EFP Desktop 0.6.1 for Windows" in page and "Download EFP Desktop 0.6.2 for Mac" in page
+    assert page.index("for Windows") < page.index("for Mac")
 
 
 # --- the table ---------------------------------------------------------------------------------

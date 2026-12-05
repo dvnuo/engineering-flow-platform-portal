@@ -56,9 +56,9 @@
     <p class="portal-access-help">{{ t("You are signed in as {name}.", name=username_html)|safe }}</p>
 
     <div class="portal-access-actions">
-      {% if app_release %}
-      <a class="portal-btn" href="{{ app_release_url }}" download data-desktop-download>{{ t("Download EFP Desktop {version} for Windows", version=app_release.version) }}</a>
-      {% endif %}
+      {% for download in downloads %}
+      <a class="portal-btn" href="{{ download.url }}" download data-desktop-download="{{ download.platform }}">{{ t("Download EFP Desktop {version} for {platform}", version=download.version, platform=tv(download.label)) }}</a>
+      {% endfor %}
       {% if releases_path %}
       <a class="portal-btn" href="{{ releases_path }}" data-desktop-releases-link>{{ t("Releases") }}</a>
       {% endif %}

@@ -27,19 +27,25 @@
         <div>
           <strong>{{ t("The app") if card.kind == "app" else t("The connectors' tools") }}</strong>
 
-          <small data-release-offered>
+          {# What members get, a line for each platform the app runs on. #}
+          {% for line in card.offered %}
+          <small class="portal-release-platform" data-release-offered="{{ line.platform }}">
             {% if card.kind == "app" %}
-              {% if card.version %}{{ t("Members get EFP Desktop {version}.", version=card.version) }}{% else %}{{ t("The Portal offers no app yet.") }}{% endif %}
+              {% if line.version %}{{ t("{platform}: EFP Desktop {version}", platform=tv(line.label), version=line.version) }}{% else %}{{ t("{platform}: no app yet", platform=tv(line.label)) }}{% endif %}
             {% else %}
-              {% if card.count %}{{ tn(card.count, "Members get {n} tool.", "Members get {n} tools.") }}{% else %}{{ t("The Portal offers no tools yet.") }}{% endif %}
+              {% if line.count %}{{ tn(line.count, "{platform}: {n} tool", "{platform}: {n} tools", platform=tv(line.label)) }}{% else %}{{ t("{platform}: no tools yet", platform=tv(line.label)) }}{% endif %}
             {% endif %}
+          </small>
+          {% endfor %}
+
+          <small data-release-source>
             {% if card.current %}
               {% set when_html %}<time datetime="{{ card.current.pulled_at }}">{{ card.current.pulled_at }}</time>{% endset %}
               {% set who_html %}{{ card.current.by }}{% endset %}
               {% set tag_html %}{{ card.current.tag }}{% endset %}
               {{ t("From release {tag}, pulled {when} by {who}.", tag=tag_html, when=when_html, who=who_html)|safe }}
               {% if card.kind == "tools" and card.built_in %}{{ tn(card.built_in, "{n} of them is not in that release and comes with this Portal's image.", "{n} of them are not in that release and come with this Portal's image.") }}{% endif %}
-            {% elif card.version or card.count %}
+            {% elif card.anything %}
               {{ t("That came with this Portal's image.") }}
             {% endif %}
           </small>

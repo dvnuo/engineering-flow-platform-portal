@@ -24,7 +24,7 @@ from app.models.user import User
 from app.services.apps.access import display_name_of
 from app.services.connector_defaults_service import MODE_CUSTOM, connector_mode, group_sets
 from app.services.connector_registry import STATE_NOT_SET_UP, ConnectorSpec, list_connector_specs
-from app.services.desktop import catalogue, tools_config
+from app.services.desktop import catalogue, platforms, tools_config
 from app.services.group_service import GroupService
 from app.services.runtime_profile_service import RuntimeProfileService
 
@@ -40,7 +40,7 @@ def desktop_connector_specs() -> list[ConnectorSpec]:
     return [spec for spec in list_connector_specs(include_local=False) if spec.type in catalogue.CONNECTOR_TOOLS]
 
 
-def build_profile(db: Session, user: User, locale: str) -> dict[str, Any]:
+def build_profile(db: Session, user: User, locale: str, platform: str = platforms.DEFAULT) -> dict[str, Any]:
     service = RuntimeProfileService(db)
     row = service.get_or_create_for_user(user)
     effective = service.effective_config_for(row)
@@ -76,5 +76,5 @@ def build_profile(db: Session, user: User, locale: str) -> dict[str, Any]:
         "user": {"username": str(user.username), "name": display_name_of(user)},
         "settings_url": SETTINGS_PATH,
         "connectors": connectors,
-        "tools": catalogue.offered_tools(),
+        "tools": catalogue.offered_tools(platform),
     }

@@ -6556,6 +6556,11 @@ details[open] > summary .message-file-chevron { transform: translateY(2px) rotat
   margin-top: 6px;
 }
 
+/* What members get, a line for each platform: the lines sit together. */
+.portal-release-item small.portal-release-platform + small.portal-release-platform {
+  margin-top: 0;
+}
+
 /* Named with its item, so that the rule for a device item's own div does not
    let the buttons shrink under their words. */
 .portal-release-item > .portal-release-actions {

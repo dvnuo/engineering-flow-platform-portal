@@ -244,7 +244,7 @@ app.include_router(share_pages_router)
 
 # The desktop app (docs/DESKTOP_CONTRACT.md): its API, which takes a desktop
 # token and never a cookie, and the pages a member approves a sign-in on.
-# All of it answers 404 while EFP_DESKTOP_TOOLS_DIR is not set.
+# All of it answers 404 while the deployment has no tool for the app.
 from app.api.desktop import router as desktop_router  # noqa: E402
 from app.desktop_pages import router as desktop_pages_router  # noqa: E402
 

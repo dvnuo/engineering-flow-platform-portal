@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from _apps_helpers import add_group, add_user, make_database
 from app.config import get_settings
 from app.db import get_db
-from app.services.desktop import catalogue, pull, release as app_release, store
+from app.services.desktop import catalogue, platforms, pull, release as app_release, store
 
 TOKEN = "portal-token"
 API = "api.github.test"
@@ -47,7 +47,7 @@ def _app_files(version: str, program: bytes = b"", **changed) -> dict:
     return {app_release.APP_FILE: program, app_release.RELEASE_FILE: _statement(program, version, **changed)}
 
 
-def _package(files: dict, listed=None) -> bytes:
+def _package(files: dict, listed=None, platform: str = "") -> bytes:
     """A tools package: the files, and the manifest that lists them (or the one given)."""
     if listed is None:
         listed = [{"name": name, "size": len(data), "sha256": _sha(data)} for name, data in files.items()]
@@ -56,7 +56,10 @@ def _package(files: dict, listed=None) -> bytes:
         for name, data in files.items():
             archive.writestr(name, data)
         if listed is not False:
-            archive.writestr(pull.MANIFEST, json.dumps({"version": "v1.4.0", "files": listed}))
+            said = {"version": "v1.4.0", "files": listed}
+            if platform:
+                said["platform"] = platform
+            archive.writestr(pull.MANIFEST, json.dumps(said))
     return packed.getvalue()
 
 
@@ -202,7 +205,7 @@ def test_an_administrator_pulls_the_app_and_members_get_it_from_the_portal(porta
 
     page = _page(portal)
     card = _card(page, "app")
-    assert "The Portal offers no app yet." in card
+    assert "Windows: no app yet" in card and "Mac: no app yet" in card
     assert "The latest release of acme/desktop is v0.5.1." in card
     assert "Pull v0.5.1" in card and "data-release-back" not in card
 
@@ -215,7 +218,7 @@ def test_an_administrator_pulls_the_app_and_members_get_it_from_the_portal(porta
     assert portal.client.get(offered["url"]).content == program
 
     card = _card(_page(portal), "app")
-    assert "Members get EFP Desktop 0.5.1." in card and "Release v0.5.1 was pulled." in card
+    assert "Windows: EFP Desktop 0.5.1" in card and "Mac: no app yet" in card and "Release v0.5.1 was pulled." in card
     assert re.search(r'From release v0\.5\.1, pulled <time datetime="20\d\d-[^"]+Z">[^<]+</time> by root\.', card)
     # The image holds no app, so going back from the only release is offering none.
     assert "That is the one in use." in card and "Pull v0.5.1 again" in card and "Stop offering v0.5.1" in card
@@ -290,7 +293,7 @@ def test_a_release_of_the_app_that_is_not_whole_changes_nothing(portal, files, s
     assert app_release.current().version == "0.5.0"
     assert store.kept(store.APP).current.tag == "v0.5.0" and _incoming(portal, "app") == []
     card = _card(_page(portal), "app")
-    assert "data-release-failed" in card and said in card and "Members get EFP Desktop 0.5.0." in card
+    assert "data-release-failed" in card and said in card and "Windows: EFP Desktop 0.5.0" in card
 
 
 def test_a_file_that_arrives_other_than_the_release_lists_it_is_refused(portal):
@@ -321,7 +324,7 @@ def test_pulled_tools_are_offered_and_the_images_fill_in_what_the_release_lacks(
 
     page = _page(portal)
     card = _card(page, "tools")
-    assert "Members get 2 tools." in card and "That came with this Portal&#39;s image." in card
+    assert "Windows: 2 tools" in card and "That came with this Portal&#39;s image." in card
     assert "The latest release of acme/tools is v1.4.0." in card
 
     done = _press(portal, "tools", page_text=page)
@@ -335,7 +338,7 @@ def test_pulled_tools_are_offered_and_the_images_fill_in_what_the_release_lacks(
     assert sorted(entry.name for entry in pulled.iterdir()) == ["jira.exe", "kubectl.exe"]
     assert store.kept(store.TOOLS).current.about == "2"
     card = _card(_page(portal), "tools")
-    assert "Members get 3 tools." in card and "by root." in card
+    assert "Windows: 3 tools" in card and "by root." in card
     assert "1 of them is not in that release and comes with this Portal&#39;s image." in card
     assert len(portal.github.asked(FILES)) == 1  # the package, and nothing else of the release
 
@@ -348,7 +351,7 @@ def test_a_portal_whose_image_holds_nothing_gets_its_desktop_side_by_a_pull(port
         entry.unlink()
     assert catalogue.desktop_enabled() is False
     assert portal.client.get("/desktop/devices").status_code == 404
-    assert "The Portal offers no tools yet." in _card(_page(portal), "tools")
+    assert "Windows: no tools yet" in _card(_page(portal), "tools")
 
     portal.github.publish("acme/tools", "v1.4.0", {pull.TOOLS_PACKAGE: _package({"jira.exe": NEW_JIRA, "aws.zip": IMAGE_AWS})})
     pull.forget()
@@ -387,6 +390,174 @@ def test_a_release_without_the_tools_package_says_which_file_is_missing(portal):
     portal.github.publish("acme/tools", "v1.3.0", {"efp-bridge-windows-amd64.zip": b"PK bridge"})
     failed = _press(portal, "tools")
     assert failed.message.format(**failed.params) == f"Release v1.3.0 of acme/tools has no file named {pull.TOOLS_PACKAGE}."
+
+
+# --- a Mac -----------------------------------------------------------------------------------
+
+MAC = platforms.MAC
+MAC_APP_FILE = "efp-desktop-darwin-arm64.zip"
+MAC_RELEASE_FILE = "efp-desktop-darwin-arm64.release.json"
+MAC_TOOLS_PACKAGE = "efp-desktop-tools-darwin-arm64.zip"
+MAC_APP = b"PK\x03\x04 EFP Desktop.app"
+MAC_JIRA = b"\xcf\xfa\xed\xfe jira for a Mac"
+MAC_AWS = b"PK\x03\x04 the aws folder for a Mac"
+
+
+def _mac_app_files(version: str, program: bytes = MAC_APP, **changed) -> dict:
+    changed.setdefault("platform", MAC)
+    return {MAC_APP_FILE: program, MAC_RELEASE_FILE: _statement(program, version, **changed)}
+
+
+def _files_of(base: Path) -> list[str]:
+    return sorted(path.relative_to(base).as_posix() for path in base.rglob("*") if path.is_file())
+
+
+def test_a_release_with_the_app_for_both_is_pulled_whole_and_each_computer_gets_its_own(portal):
+    files = {**_app_files("0.5.1"), **_mac_app_files("0.5.1")}
+    portal.github.publish("acme/desktop", "v0.5.1", files)
+    done = _press(portal, "app")
+    assert (done.state, done.tag, done.percent) == (pull.DONE, "v0.5.1", 100)
+
+    windows = portal.client.get("/api/desktop/release").json()
+    mac = portal.client.get(f"/api/desktop/release?platform={MAC}").json()
+    assert (windows["platform"], windows["version"], windows["url"]) == ("windows-amd64", "0.5.1", "/api/desktop/release/efp-desktop.exe")
+    assert (mac["platform"], mac["version"], mac["sha256"], mac["url"]) == (MAC, "0.5.1", _sha(MAC_APP), f"/api/desktop/release/{MAC_APP_FILE}")
+    assert portal.client.get(windows["url"]).content == files[app_release.APP_FILE]
+    assert portal.client.get(mac["url"]).content == MAC_APP
+
+    # The Windows files where they always were, the Mac's in the folder of its name.
+    assert _files_of(store.current_dir(store.APP)) == [
+        f"darwin-arm64/{MAC_RELEASE_FILE}",
+        f"darwin-arm64/{MAC_APP_FILE}",
+        "efp-desktop.exe",
+        "efp-desktop.release.json",
+    ]
+    card = _card(_page(portal), "app")
+    assert "Windows: EFP Desktop 0.5.1" in card and "Mac: EFP Desktop 0.5.1" in card
+    assert len(portal.github.asked(FILES)) == 4 and _incoming(portal, "app") == []
+
+
+def test_a_release_with_the_mac_app_alone_leaves_the_windows_one_as_it_was(portal):
+    for name, data in _app_files("0.5.0").items():
+        (portal.image / name).write_bytes(data)
+    portal.github.publish("acme/desktop", "v0.6.0", _mac_app_files("0.6.0"))
+    assert _press(portal, "app").state == pull.DONE
+    assert app_release.current().version == "0.5.0" and app_release.current(MAC).version == "0.6.0"
+    assert store.kept(store.APP).current.about == "0.6.0"
+    card = _card(_page(portal), "app")
+    assert "Windows: EFP Desktop 0.5.0" in card and "Mac: EFP Desktop 0.6.0" in card
+
+    _press(portal, "app", "back")
+    assert app_release.current().version == "0.5.0" and app_release.current(MAC) is None
+
+
+@pytest.mark.parametrize(
+    "mac, said",
+    [
+        ({MAC_APP_FILE: MAC_APP}, f"has no file named {MAC_RELEASE_FILE}"),
+        ({MAC_RELEASE_FILE: _statement(MAC_APP, "0.5.1", platform=MAC)}, f"has no file named {MAC_APP_FILE}"),
+        (_mac_app_files("0.5.1", platform=""), "does not describe the program beside it"),
+        (_mac_app_files("0.5.1", platform="windows-amd64"), "does not describe the program beside it"),
+        (_mac_app_files("0.5.1", program=b"MZ the Windows program under the Mac's name"), "does not describe the program beside it"),
+        (_mac_app_files("0.5.1", sha256="0" * 64), "does not describe the program beside it"),
+    ],
+)
+def test_a_mac_app_that_is_not_whole_fails_the_pull_and_the_windows_one_with_it(portal, mac, said):
+    portal.github.publish("acme/desktop", "v0.5.0", _app_files("0.5.0"))
+    assert _press(portal, "app").state == pull.DONE
+
+    portal.github.publish("acme/desktop", "v0.5.1", {**_app_files("0.5.1"), **mac})
+    pull.forget()
+    failed = _press(portal, "app")
+    assert failed.state == pull.FAILED and said in failed.message.format(**failed.params)
+    assert app_release.current().version == "0.5.0" and app_release.current(MAC) is None
+    assert store.kept(store.APP).current.tag == "v0.5.0" and _incoming(portal, "app") == []
+
+
+def test_a_windows_statement_that_names_a_mac_is_not_taken(portal):
+    portal.github.publish("acme/desktop", "v0.5.1", _app_files("0.5.1", platform=MAC))
+    failed = _press(portal, "app")
+    assert failed.state == pull.FAILED and "does not describe the program beside it" in failed.message.format(**failed.params)
+    assert app_release.current() is None
+
+
+def test_the_tools_of_both_are_pulled_and_each_computer_is_offered_its_own(portal):
+    windows = _package({"jira.exe": NEW_JIRA, "kubectl.exe": NEW_KUBECTL}, platform="windows-amd64")
+    mac = _package({"jira": MAC_JIRA, "aws.zip": MAC_AWS, "jira.exe": NEW_JIRA, "rogue": b"\xcf\xfa\xed\xfe not a tool"}, platform=MAC)
+    portal.github.publish("acme/tools", "v1.4.0", {pull.TOOLS_PACKAGE: windows, MAC_TOOLS_PACKAGE: mac})
+    assert "Mac: no tools yet" in _card(_page(portal), "tools")
+
+    done = _press(portal, "tools")
+    assert (done.state, done.percent) == (pull.DONE, 100)
+    assert _files_of(store.current_dir(store.TOOLS)) == ["darwin-arm64/aws.zip", "darwin-arm64/jira", "jira.exe", "kubectl.exe"]
+    assert store.kept(store.TOOLS).current.about == "4"
+
+    for_windows = {tool["name"]: tool for tool in catalogue.offered_tools()}
+    for_mac = {tool["name"]: tool for tool in catalogue.offered_tools(MAC)}
+    assert {name: tool["sha256"] for name, tool in for_windows.items()} == {"jira": _sha(NEW_JIRA), "kubectl": _sha(NEW_KUBECTL), "aws": _sha(IMAGE_AWS)}
+    assert {name: tool["sha256"] for name, tool in for_mac.items()} == {"jira": _sha(MAC_JIRA), "aws": _sha(MAC_AWS)}
+    assert (for_mac["jira"]["archive"], for_mac["aws"]["archive"]) == ("", "zip")
+    assert for_mac["jira"]["url"] == f"/api/desktop/tools/jira?platform={MAC}"
+
+    card = _card(_page(portal), "tools")
+    assert "Windows: 3 tools" in card and "Mac: 2 tools" in card
+    assert "1 of them is not in that release and comes with this Portal&#39;s image." in card
+    assert len(portal.github.asked(FILES)) == 2
+
+    _press(portal, "tools", "back")
+    assert catalogue.offered_tools(MAC) == [] and set(tool["name"] for tool in catalogue.offered_tools()) == {"jira", "aws"}
+
+
+def test_a_release_with_the_mac_tools_alone_adds_them_beside_the_images(portal):
+    portal.github.publish("acme/tools", "v1.4.0", {MAC_TOOLS_PACKAGE: _package({"jira": MAC_JIRA}, platform=MAC)})
+    assert _press(portal, "tools").state == pull.DONE
+    assert _files_of(store.current_dir(store.TOOLS)) == ["darwin-arm64/jira"]
+    assert {tool["name"]: tool["sha256"] for tool in catalogue.offered_tools()} == {"jira": _sha(IMAGE_JIRA), "aws": _sha(IMAGE_AWS)}
+    assert {tool["name"]: tool["sha256"] for tool in catalogue.offered_tools(MAC)} == {"jira": _sha(MAC_JIRA)}
+    card = _card(_page(portal), "tools")
+    assert "Windows: 2 tools" in card and "Mac: 1 tool" in card
+    assert "2 of them are not in that release and come with this Portal&#39;s image." in card
+
+
+@pytest.mark.parametrize(
+    "mac, said",
+    [
+        (_package({"jira": NEW_JIRA}, platform=MAC), "jira in the tools package of release v1.4.0 is not as its manifest lists it"),
+        (_package({"jira": MAC_JIRA}), f"{MAC_TOOLS_PACKAGE} of release v1.4.0 was packed for another platform than its name says"),
+        (_package({"jira": MAC_JIRA}, platform="windows-amd64"), "was packed for another platform than its name says"),
+        (_package({"jira.exe": NEW_JIRA}, platform=MAC), "holds none of the tools this Portal offers"),
+        (b"not a zip at all", "cannot be read"),
+    ],
+)
+def test_mac_tools_that_are_not_as_listed_fail_the_pull_and_the_windows_ones_with_them(portal, mac, said):
+    portal.github.publish("acme/tools", "v1.4.0", {pull.TOOLS_PACKAGE: _package({"jira.exe": NEW_JIRA}), MAC_TOOLS_PACKAGE: mac})
+    failed = _press(portal, "tools")
+    assert failed.state == pull.FAILED and said in failed.message.format(**failed.params)
+    assert store.kept(store.TOOLS) == store.Kept() and _incoming(portal, "tools") == []
+    assert {tool["name"]: tool["sha256"] for tool in catalogue.offered_tools()} == {"jira": _sha(IMAGE_JIRA), "aws": _sha(IMAGE_AWS)}
+    assert catalogue.offered_tools(MAC) == []
+
+
+def test_a_windows_package_that_says_it_is_a_macs_is_not_taken(portal):
+    portal.github.publish("acme/tools", "v1.4.0", {pull.TOOLS_PACKAGE: _package({"jira.exe": NEW_JIRA}, platform=MAC)})
+    failed = _press(portal, "tools")
+    assert failed.state == pull.FAILED
+    assert failed.message.format(**failed.params) == f"{pull.TOOLS_PACKAGE} of release v1.4.0 was packed for another platform than its name says. Nothing was changed."
+
+
+def test_files_put_by_hand_in_the_images_mac_folder_are_offered_to_a_mac(portal):
+    home = portal.image / MAC
+    home.mkdir()
+    (home / "jira").write_bytes(MAC_JIRA)
+    for name, data in _mac_app_files("0.6.1").items():
+        (home / name).write_bytes(data)
+    catalogue.reset_digests()
+
+    assert [tool["name"] for tool in catalogue.offered_tools(MAC)] == ["jira"]
+    assert app_release.current(MAC).version == "0.6.1" and app_release.current() is None
+    page = _page(portal)
+    assert "Mac: EFP Desktop 0.6.1" in _card(page, "app") and "That came with this Portal&#39;s image." in _card(page, "app")
+    assert "Windows: 2 tools" in _card(page, "tools") and "Mac: 1 tool" in _card(page, "tools")
 
 
 # --- GitHub ----------------------------------------------------------------------------------

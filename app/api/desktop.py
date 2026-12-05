@@ -12,6 +12,10 @@ the deployment still answers (``EFP_DESKTOP_MINIMUM_VERSION``).
 
 ``GET /api/desktop/release`` and the program it names need no sign-in: an app
 that can no longer sign in must still be able to find the build that can.
+
+An app that is not a Windows one says so with ``?platform=`` on the addresses
+that hand out files (app/services/desktop/platforms.py); a platform the Portal
+does not know is answered 404.
 """
 
 from __future__ import annotations
@@ -29,7 +33,7 @@ from app.i18n import N_
 from app.models.desktop_token import DesktopToken
 from app.models.user import User
 from app.services.apps.access import display_name_of, is_member_active
-from app.services.desktop import catalogue, release as app_release, signin, tokens
+from app.services.desktop import catalogue, platforms, release as app_release, signin, tokens
 from app.services.desktop.profile import build_profile
 from app.services.locale_service import locale_from_accept_language, resolve_locale_for_user
 
@@ -47,6 +51,14 @@ def _require_desktop(request: Request) -> None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=N_("Not found"))
     if app_release.too_old(request.headers.get("user-agent")):
         raise HTTPException(status_code=status.HTTP_426_UPGRADE_REQUIRED, detail=TOO_OLD)
+
+
+def asked_platform(request: Request) -> str:
+    """The platform of the app that asks: Windows when it does not say, 404 for one the Portal does not know."""
+    found = platforms.parse(request.query_params.get("platform"))
+    if found is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=N_("Not found"))
+    return found
 
 
 @dataclass
@@ -123,16 +135,17 @@ def read_profile(request: Request, caller: DesktopCaller = Depends(desktop_calle
     The titles are in the language the app asks for (``Accept-Language``,
     which it sets to its own), else the member's on the Portal.
     """
+    platform = asked_platform(request)
     locale = locale_from_accept_language(request.headers.get("accept-language"))
     if not locale:
         locale = resolve_locale_for_user(caller.user, None).ui_locale
-    return JSONResponse(build_profile(db, caller.user, locale), headers=NO_STORE)
+    return JSONResponse(build_profile(db, caller.user, locale, platform), headers=NO_STORE)
 
 
 @router.get("/tools/{name}")
-def download_tool(name: str, caller: DesktopCaller = Depends(desktop_caller)):
+def download_tool(name: str, request: Request, caller: DesktopCaller = Depends(desktop_caller)):
     """One tool, as the profile listed it."""
-    found = catalogue.tool_file(name)
+    found = catalogue.tool_file(name, asked_platform(request))
     if found is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=N_("Not found"))
     path, _archive = found
@@ -140,9 +153,9 @@ def download_tool(name: str, caller: DesktopCaller = Depends(desktop_caller)):
 
 
 @router.get("/release")
-def read_release():
+def read_release(request: Request):
     """The build of the app itself that members update to, as its own build signed it. No sign-in."""
-    found = app_release.current()
+    found = app_release.current(asked_platform(request))
     if found is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=N_("Not found"))
     return JSONResponse(
@@ -152,16 +165,20 @@ def read_release():
             "sha256": found.sha256,
             "signature": found.signature,
             "minimum": app_release.minimum_version(),
-            "url": f"/api/desktop/release/{app_release.APP_FILE}",
+            "platform": found.platform,
+            "url": f"/api/desktop/release/{found.path.name}",
         },
         headers=NO_STORE,
     )
 
 
-@router.get(f"/release/{app_release.APP_FILE}")
-def download_release():
-    """The program ``/release`` describes. No sign-in: this is also how a member gets the app the first time."""
-    found = app_release.current()
+@router.get("/release/{name}")
+def download_release(name: str):
+    """The file ``/release`` describes, by its name. No sign-in: this is also how a member gets the app the first time.
+
+    Only the names of the app's own files are looked for, so no request can name a path.
+    """
+    found = app_release.by_file(name)
     if found is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=N_("Not found"))
-    return FileResponse(found.path, media_type="application/octet-stream", filename=app_release.APP_FILE, headers=NO_STORE)
+    return FileResponse(found.path, media_type="application/octet-stream", filename=found.path.name, headers=NO_STORE)
