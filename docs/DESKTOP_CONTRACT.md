@@ -6,7 +6,7 @@ app in, and the app then reads that member's connector settings in the shape the
 
 The app is of use without a sign-in too, so anyone who can reach the Portal gets it from `/desktop/download`
 (§8). What a member adds by signing in is their connectors and tools (§3), the assistant types with their
-instructions and skills (§3.3, §10), and a look at their apps and tasks (§11).
+instructions and skills (§3.3, §10), a look at their apps and tasks (§11), and sharing a conversation (§12).
 
 This document says what the two sides expect of each other. Portal code: `app/desktop_pages.py` (the pages),
 `app/api/desktop.py` (the API), `app/services/desktop/` (sign-in, tokens, the tools' configuration, the downloads,
@@ -16,7 +16,7 @@ The Portal's desktop side exists only where the deployment has tools for the app
 (`EFP_DESKTOP_TOOLS_DIR`, §6) or pulled from their GitHub release (§9). Without one every address below answers
 **404**, which the app reports as "this Portal has no desktop support yet".
 
-The app only reads. Nothing here changes a member's settings.
+The app only reads, but for the conversations a member shares (§12). Nothing here changes a member's settings.
 
 The app runs on Windows (`windows-amd64`) and on a Mac with Apple silicon (`darwin-arm64`); the names are the ones
 Go gives a platform. An app that is not the Windows one says which it is with `?platform=<name>` on the three
@@ -395,3 +395,80 @@ app's page on the Portal. A Portal without apps answers `{"enabled": false, "pag
 
 The member's own tasks, newest first, at most 100. `status` is the task's status as the Portal stores it, the
 times are UTC, and `page` is the task's page on the Portal.
+
+## 12. Shared conversations
+
+A member signed in to the app can share a conversation as conversations are shared on the Portal: a read-only copy
+opened at `/share/{token}`, the page shared sessions use. The conversation is on the member's computer, so the app
+sends the copy, and sends it again to bring it up to date. Portal code: `app/api/desktop_shares.py` (the API),
+`app/services/desktop/shares.py` (what is kept, and who may open it), `app/share_pages.py` (the page).
+
+`{key}` below is the conversation's id in the app: a letter or digit, then up to 199 letters, digits and `._:-`.
+A share is the member's own: one per conversation, and another member's key is another share.
+
+Who may open the link, `scope`:
+
+| `scope` | Who |
+| --- | --- |
+| `group` (the default) | signed-in members of the owner's group, the owner and system administrators |
+| `members` | every signed-in member of the Portal |
+| `anyone` | anyone with the link, without signing in; only while the Portal allows such links for shared sessions (`SESSION_SHARE_ANYONE_ENABLED`). Once it does not, such a link serves as `members` |
+
+`GET /api/desktop/shares/{key}` → `200`, never cached. Not shared:
+
+```json
+{"shared": false, "group_name": "Payments", "anyone_enabled": true}
+```
+
+Shared:
+
+```json
+{
+  "shared": true, "url": "https://portal.example/share/…", "scope": "group",
+  "created_at": "2026-12-05T08:00:00Z", "updated_at": "2026-12-05T08:30:00Z", "message_count": 12,
+  "group_name": "Payments", "anyone_enabled": true
+}
+```
+
+`group_name` is the member's group, for the app to name the first audience; `anyone_enabled` says whether `anyone`
+may be picked; `scope` is the audience the page enforces now.
+
+`PUT /api/desktop/shares/{key}` sends the copy and answers as `GET` does. The link of a conversation shared before
+stays the same, and its copy is replaced:
+
+```json
+{
+  "scope": "group",
+  "title": "Why the deploy fails",
+  "assistant_name": "repo-helper",
+  "messages": [
+    {"role": "user", "kind": "message", "markdown": "Why?", "timestamp": 1764921600000,
+     "attachments": [{"name": "error.png", "file_id": "<sha-256 of the image, hex>"}, {"name": "build.log"}]},
+    {"role": "assistant", "kind": "tool", "markdown": "`read` build.log"},
+    {"role": "assistant", "kind": "message", "markdown": "Because…", "timestamp": 1764921604000, "model": "github-copilot/gpt-5"}
+  ],
+  "images": [{"file_id": "<sha-256, hex>", "data": "<base64>"}]
+}
+```
+
+- A message is `user` or `assistant`; `kind` `tool` is one step of a turn, shown as one line. `timestamp` is
+  milliseconds since 1970. The author the page shows is the owner's name for the member's messages and
+  `assistant_name` for the assistant's.
+- An attachment with a `file_id` is an image of `images`, shown in the message; one without is a name only.
+- An image is kept only when its bytes are PNG, JPEG, GIF, WebP or BMP and their SHA-256 is its `file_id`, and only
+  when a message shows it.
+- Limits: 2,000 messages, 200,000 characters a message, 20 attachments a message, 40 images, 8 MB an image and
+  20 MB of images in all, and the whole body within the Portal's upload limit (`EFP_MAX_UPLOAD_MB`).
+
+A copy that cannot be kept is answered **400** with a `detail` the app shows; a body over the upload limit **413**;
+`anyone` while the Portal allows no such link **400**.
+
+`PATCH /api/desktop/shares/{key}` with `{"scope": "members"}` changes who may open the link without sending the copy
+again, and answers as `GET` does; **404** when the conversation is not shared.
+
+`DELETE /api/desktop/shares/{key}` → `204`: the link stops working and the copy is gone. **404** when the
+conversation is not shared.
+
+Sharing, sending again and taking a link back are in the audit log (`share_desktop_session`,
+`update_desktop_session_share`, `unshare_desktop_session`). A Portal from before shared conversations answers
+these addresses **404**, which the app reports as a Portal that cannot share yet.

@@ -246,9 +246,11 @@ app.include_router(share_pages_router)
 # token and never a cookie, and the pages a member approves a sign-in on.
 # All of it answers 404 while the deployment has no tool for the app.
 from app.api.desktop import router as desktop_router  # noqa: E402
+from app.api.desktop_shares import router as desktop_shares_router  # noqa: E402
 from app.desktop_pages import router as desktop_pages_router  # noqa: E402
 
 app.include_router(desktop_router)
+app.include_router(desktop_shares_router)
 app.include_router(desktop_pages_router)
 
 # Apps (APPS_PLAN.md): the owner API, the app host's API, the launch page, and

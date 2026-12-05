@@ -34,6 +34,8 @@ REQUIRED_PORTAL_TABLES = (
     "app_audit_events",
     "app_consents",
     "desktop_tokens",
+    "desktop_shares",
+    "desktop_share_files",
 )
 
 
@@ -151,4 +153,7 @@ def test_portal_schema_guard_requires_the_session_shares_table():
     # the Portal's copy of the session from these two.
     assert "session_share_transcripts" in GUARD_TABLES
     assert "session_share_files" in GUARD_TABLES
+    # Nor without migration 0054: a conversation shared from EFP Desktop.
+    assert "desktop_shares" in GUARD_TABLES
+    assert "desktop_share_files" in GUARD_TABLES
     assert set(REQUIRED_PORTAL_TABLES) == set(GUARD_TABLES)
