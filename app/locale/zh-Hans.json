@@ -3642,5 +3642,19 @@
   "waiting for your computer": "正在等待你的电脑",
   "Your bridge is older than this Portal. Download the bridge again (step 1), run the installer once more, and start it again.": "你的桥接程序比本 Portal 旧。请重新下载桥接程序（第 1 步），再运行一次安装程序，然后重新启动它。",
   "{running} on port {port} and the EFP browser window is open. Test it under In your chats below.": "{running}在端口 {port}，EFP 浏览器窗口已打开。请在下方「在你的聊天中」测试。",
-  "{running} on port {port}. The browser is switched off in its settings on this computer, so no window opened.": "{running}在端口 {port}。这台电脑上它的设置中已关闭浏览器，所以没有打开窗口。"
+  "{running} on port {port}. The browser is switched off in its settings on this computer, so no window opened.": "{running}在端口 {port}。这台电脑上它的设置中已关闭浏览器，所以没有打开窗口。",
+  "The shared conversation could not be read.": "分享的对话无法读取。",
+  "The shared conversation has too many images.": "分享的对话里图片太多。",
+  "This conversation is not shared": "这个对话没有分享",
+  "This conversation is shared with a group you are not in": "这个对话只分享给了你不在的组",
+  "This is the conversation as it was when {owner} last shared it. It changes only when they share it again.": "这是 {owner} 最后一次分享时的对话内容，只有在对方重新分享时才会更新。",
+  "A read-only copy of a conversation in EFP Desktop, as it was when it was last shared. Nobody can send messages from here.": "EFP Desktop 中一段对话的只读副本，内容停留在最后一次分享时。任何人都不能在这里发消息。",
+  "An image in the shared conversation is too large.": "分享的对话里有一张图片太大。",
+  "Choose who can open the link: your group, the Portal's members, or anyone.": "请选择谁可以打开链接：你所在的组、Portal 的成员，或任何人。",
+  "Only PNG, JPEG, GIF, WebP and BMP images can be shared.": "只能分享 PNG、JPEG、GIF、WebP 和 BMP 图片。",
+  "Only members of {owner}'s group can open this link. Ask them to share it with the Portal's members.": "只有 {owner} 所在组的成员才能打开这个链接。可以请对方改为分享给 Portal 的成员。",
+  "Shared from EFP Desktop.": "从 EFP Desktop 分享。",
+  "The conversation is too large to share.": "这个对话太大，无法分享。",
+  "The conversation is too long to share.": "这个对话太长，无法分享。",
+  "The images in the shared conversation are too large together.": "分享的对话里的图片加起来太大。"
 }

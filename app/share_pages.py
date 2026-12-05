@@ -15,6 +15,13 @@ never starts the assistant and never counts as its activity.
 These are the first routes of the Portal a visitor may reach without a
 session cookie (``anyone`` shares); ``members`` shares go through the same
 cookie-and-allowlist check as every other page.
+
+The same routes serve conversations shared from EFP Desktop
+(app/services/desktop/shares.py): a token that names no shared session may
+name one of those. Their transcript is the copy the app sent, so a view reads
+only the Portal's database; ``desktop`` in the data says so, and when the
+copy was last sent. Such a share may also be for the owner's group only: a
+signed-in member outside it is told so and shown nothing.
 """
 
 from __future__ import annotations
@@ -38,7 +45,14 @@ from app.repositories.session_share_repo import SessionShareRepository
 from app.repositories.user_repo import UserRepository
 from app.services.session_context_preview import parse_metadata_json
 from app.services import share_transcript_store
-from app.services.session_share_service import effective_scope, is_inline_image_type, share_path, viewer_may_open
+from app.services.desktop import shares as desktop_shares
+from app.services.session_share_service import (
+    effective_scope,
+    is_inline_image_type,
+    share_path,
+    transcript_file_ids,
+    viewer_may_open,
+)
 from app.services.share_transcripts import STATUS_OK, load_share_transcript
 
 logger = logging.getLogger(__name__)
@@ -48,6 +62,7 @@ router = APIRouter(tags=["session-share-pages"])
 DENIED_MISSING = "missing"
 DENIED_SIGN_IN = "sign_in_required"
 DENIED_NOT_ALLOWLISTED = "not_allowlisted"
+DENIED_OUTSIDE_GROUP = "outside_group"
 
 
 @dataclass
@@ -138,12 +153,13 @@ def _share_page_context(request: Request, db, view: ShareView) -> dict[str, Any]
     }
 
 
-def _missing_page(request: Request) -> Response:
+def _missing_page(request: Request, *, title: str = "", body: str = "", status_code: int = 404) -> Response:
     return portal_web.templates.TemplateResponse(
         "share.html",
         {
             "request": request,
-            "title": t("This link is no longer available"),
+            "title": title or t("This link is no longer available"),
+            "missing_body": body,
             "token": "",
             "data_url": "",
             "assistant_name": "",
@@ -151,8 +167,118 @@ def _missing_page(request: Request) -> Response:
             "scope": "",
             "missing": True,
         },
-        status_code=404,
+        status_code=status_code,
     )
+
+
+# --- conversations shared from EFP Desktop -------------------------------------------------
+
+
+def resolve_desktop_view(db, request: Request, token: str):
+    """``(share, user, None)`` when the request may open a desktop share, else ``(share or None, None, why)``."""
+
+    share = desktop_shares.find_by_token(db, token)
+    if share is None:
+        return None, None, DENIED_MISSING
+    user, reason = portal_web._session_user_access(request)
+    if reason is not None:
+        user = None
+    if desktop_shares.viewer_may_open(db, share, user):
+        return share, user, None
+    if user is not None:
+        return share, None, DENIED_OUTSIDE_GROUP
+    return share, None, DENIED_NOT_ALLOWLISTED if reason == "not_allowlisted" else DENIED_SIGN_IN
+
+
+def _desktop_title(share) -> str:
+    return str(share.title or "").strip() or t("Shared session")
+
+
+def _desktop_page(request: Request, db, token: str) -> Optional[Response]:
+    """The page for a desktop share; None when the token names none."""
+
+    share, _user, denied = resolve_desktop_view(db, request, token)
+    if denied == DENIED_MISSING:
+        return None
+    if denied == DENIED_NOT_ALLOWLISTED:
+        return portal_web._redirect_to_unauthorized()
+    if denied == DENIED_SIGN_IN:
+        return RedirectResponse(url=_login_redirect_url(token), status_code=302)
+    if denied == DENIED_OUTSIDE_GROUP:
+        return _missing_page(
+            request,
+            title=t("This conversation is shared with a group you are not in"),
+            body=t("Only members of {owner}'s group can open this link. Ask them to share it with the Portal's members.", owner=_owner_display_name(db, share)),
+            status_code=403,
+        )
+    return portal_web.templates.TemplateResponse(
+        "share.html",
+        {
+            "request": request,
+            "title": _desktop_title(share),
+            "token": share.token,
+            "data_url": f"{share_path(share.token)}/data.json",
+            "assistant_name": share.assistant_name or t("Assistant"),
+            "owner_display_name": _owner_display_name(db, share),
+            "scope": desktop_shares.effective_scope(share),
+            "missing": False,
+            "desktop": True,
+            "locale": current_locale(),
+        },
+    )
+
+
+def _desktop_data(request: Request, db, token: str) -> Optional[Response]:
+    share, _user, denied = resolve_desktop_view(db, request, token)
+    if denied == DENIED_MISSING:
+        return None
+    if denied == DENIED_OUTSIDE_GROUP:
+        return JSONResponse({"error": "not_found"}, status_code=404)
+    if denied == DENIED_NOT_ALLOWLISTED:
+        return JSONResponse({"error": "not_allowlisted", "login_url": "/unauthorized"}, status_code=403)
+    if denied == DENIED_SIGN_IN:
+        return JSONResponse({"error": "sign_in_required", "login_url": _login_redirect_url(token)}, status_code=401)
+    messages = desktop_shares.messages_of(share)
+    return JSONResponse(
+        {
+            "status": STATUS_OK,
+            "title": _desktop_title(share),
+            "assistant_name": share.assistant_name or t("Assistant"),
+            "owner_display_name": _owner_display_name(db, share),
+            "scope": desktop_shares.effective_scope(share),
+            "loaded_at": _now_iso(),
+            "running": False,
+            "stored": False,
+            # The copy the app sent, and when it last sent it.
+            "desktop": True,
+            "synced_at": _utc_iso(share.updated_at),
+            "can_open_in_portal": False,
+            "portal_url": None,
+            "agent_id": None,
+            "session_id": None,
+            "messages": messages,
+            "message_count": len(messages),
+            "error": None,
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _desktop_file(request: Request, db, token: str, file_id: str) -> Optional[Response]:
+    share, _user, denied = resolve_desktop_view(db, request, token)
+    if denied == DENIED_MISSING:
+        return None
+    if denied is not None:
+        status_code = {DENIED_SIGN_IN: 401, DENIED_NOT_ALLOWLISTED: 403}.get(denied, 404)
+        return Response(status_code=status_code)
+    if file_id not in transcript_file_ids(desktop_shares.messages_of(share)):
+        return Response(status_code=404)
+    kept = desktop_shares.load_file(db, share, file_id)
+    if kept is None or not is_inline_image_type(kept[1]):
+        return Response(status_code=404)
+    headers = _harden_attachment_response_headers(kept[1], {})
+    headers["Cache-Control"] = "private, max-age=300"
+    return Response(content=kept[0], media_type=kept[1], headers=headers)
 
 
 @router.get("/share/{token}", response_class=HTMLResponse)
@@ -162,7 +288,8 @@ def share_page(request: Request, token: str):
         view, denied = resolve_share_view(db, request, token)
         if view is None:
             if denied == DENIED_MISSING:
-                return _missing_page(request)
+                found = _desktop_page(request, db, token)
+                return found if found is not None else _missing_page(request)
             if denied == DENIED_NOT_ALLOWLISTED:
                 return portal_web._redirect_to_unauthorized()
             return RedirectResponse(url=_login_redirect_url(token), status_code=302)
@@ -178,7 +305,8 @@ async def share_data(request: Request, token: str):
         view, denied = resolve_share_view(db, request, token)
         if view is None:
             if denied == DENIED_MISSING:
-                return JSONResponse({"error": "not_found"}, status_code=404)
+                found = _desktop_data(request, db, token)
+                return found if found is not None else JSONResponse({"error": "not_found"}, status_code=404)
             if denied == DENIED_NOT_ALLOWLISTED:
                 return JSONResponse({"error": "not_allowlisted", "login_url": "/unauthorized"}, status_code=403)
             return JSONResponse({"error": "sign_in_required", "login_url": _login_redirect_url(token)}, status_code=401)
@@ -230,7 +358,8 @@ async def share_file(request: Request, token: str, file_id: str):
         view, denied = resolve_share_view(db, request, token)
         if view is None:
             if denied == DENIED_MISSING:
-                return Response(status_code=404)
+                found = _desktop_file(request, db, token, file_id)
+                return found if found is not None else Response(status_code=404)
             return Response(status_code=403 if denied == DENIED_NOT_ALLOWLISTED else 401)
 
         transcript = await load_share_transcript(view.share, view.agent, portal_web._forward_runtime)

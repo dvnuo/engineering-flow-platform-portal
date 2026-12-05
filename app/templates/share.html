@@ -28,7 +28,7 @@
     <div class="share-missing-card">
       <span class="share-missing-icon" aria-hidden="true"><i data-lucide="link-2-off" class="share-icon"></i></span>
       <h1 id="share-title" class="share-missing-title">{{ title }}</h1>
-      <p class="share-missing-copy">{{ t("The session behind this link is no longer shared, or it was deleted. Ask whoever sent it for a new link.") }}</p>
+      <p class="share-missing-copy">{% if missing_body %}{{ missing_body }}{% else %}{{ t("The session behind this link is no longer shared, or it was deleted. Ask whoever sent it for a new link.") }}{% endif %}</p>
       <a class="share-btn share-btn--primary" href="/app">{{ t("Open the Portal") }}</a>
     </div>
   </main>
@@ -73,16 +73,21 @@
         </div>
       </section>
       {# Shown when the page has the Portal's saved copy instead of the live
-         session (the assistant is stopped, or does not answer). #}
+         session (the assistant is stopped, or does not answer), and over a
+         conversation shared from EFP Desktop, which is always a copy. #}
       <div id="share-stored-notice" class="share-state share-stored-notice hidden" role="status">
-        <i data-lucide="moon" class="share-icon" aria-hidden="true"></i>
+        <i data-lucide="{{ 'monitor' if desktop else 'moon' }}" class="share-icon" aria-hidden="true"></i>
         <div><strong id="share-stored-title"></strong><span id="share-stored-body"></span></div>
       </div>
       <main id="share-transcript" class="share-transcript is-tools-hidden" aria-live="polite">
         <div class="share-state"><span class="share-state-spinner" aria-hidden="true"></span>{{ t("Loading the conversation…") }}</div>
       </main>
       <footer class="share-footer">
+        {% if desktop %}
+        {{ t("A read-only copy of a conversation in EFP Desktop, as it was when it was last shared. Nobody can send messages from here.") }}
+        {% else %}
         {{ t("A read-only view of a conversation with an assistant on Engineering Flow Platform. It shows the session as it is now; nobody can send messages from here.") }}
+        {% endif %}
       </footer>
     </div>
   </div>

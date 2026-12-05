@@ -644,12 +644,18 @@
     return "";
   }
 
-  // The notice above a transcript that is the Portal's saved copy.
+  // The notice above a transcript that is the Portal's saved copy, or a copy
+  // sent from EFP Desktop.
   function renderStoredNotice(data) {
     if (!dom.storedNotice) return;
-    var show = Boolean(data.stored) && data.status === "ok";
+    var show = Boolean(data.stored || data.desktop) && data.status === "ok";
     dom.storedNotice.classList.toggle("hidden", !show);
     if (!show) return;
+    if (data.desktop) {
+      if (dom.storedTitle) dom.storedTitle.textContent = t("Shared from EFP Desktop.");
+      if (dom.storedBody) dom.storedBody.textContent = t("This is the conversation as it was when {owner} last shared it. It changes only when they share it again.", { owner: data.owner_display_name || t("the owner") });
+      return;
+    }
     if (dom.storedTitle) {
       dom.storedTitle.textContent = data.stored_reason === "runtime_unreachable"
         ? t("The assistant is not answering right now.")
@@ -685,7 +691,7 @@
     if (dom.title) dom.title.textContent = title;
     document.title = title + " " + MIDDLE_DOT + " " + t("Shared session");
     if (dom.loadedAt) {
-      dom.loadedAt.textContent = data.stored && data.synced_at
+      dom.loadedAt.textContent = (data.stored || data.desktop) && data.synced_at
         ? t("Saved {time}", { time: formatTime(data.synced_at) })
         : t("Updated {time}", { time: formatTime(data.loaded_at) });
     }
