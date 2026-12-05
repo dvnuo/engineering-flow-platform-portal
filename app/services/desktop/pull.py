@@ -11,10 +11,10 @@ What a release holds, for each platform the app runs on
 (app/services/desktop/platforms.py):
 
 * the app's repository (``EFP_DESKTOP_APP_REPO``): ``efp-desktop.exe`` and
-  ``efp-desktop.release.json``, the statement its build signed, for Windows;
-  ``efp-desktop-darwin-arm64.zip`` and ``efp-desktop-darwin-arm64.release.json``
-  for a Mac. The Portal takes a pair only when the statement describes the
-  file; the signature is the app's to judge (app/services/desktop/release.py).
+  ``efp-desktop.release.json``, the statement its build pipeline wrote, for
+  Windows; ``efp-desktop-darwin-arm64.zip`` and
+  ``efp-desktop-darwin-arm64.release.json`` for a Mac. The Portal takes a pair
+  only when the statement describes the file (app/services/desktop/release.py).
 * the tools' repository (``EFP_DESKTOP_TOOLS_REPO``): one package for each
   platform, ``efp-desktop-tools-<platform>.zip``, with the tools as the Portal
   offers them (``<tool>.exe`` or ``<tool>`` for a program, ``<tool>.zip`` for

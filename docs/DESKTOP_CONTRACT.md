@@ -227,7 +227,6 @@ That is the Windows build; `?platform=darwin-arm64` asks for a Mac's:
   "version": "0.5.0",
   "size": 15728640,
   "sha256": "…",
-  "signature": "…",
   "minimum": "",
   "platform": "windows-amd64",
   "url": "/api/desktop/release/efp-desktop.exe"
@@ -243,18 +242,21 @@ before 0.7.0 send their user to that address for a newer build, and their user n
 |---|---|
 | `version` | Two to four numbers with dots. `0.5` and `0.5.0` are the same version. |
 | `size`, `sha256` | Of the file at `url`; the hash as lower-case hex. |
-| `signature` | Base64 of an Ed25519 signature, made by the app's own build with a key the Portal never sees. For Windows it is over the bytes of `EFP Desktop release\n<version>\n<sha256>\n`; for any other platform over `EFP Desktop release\n<platform>\n<version>\n<sha256>\n`. |
 | `minimum` | The oldest version this Portal still answers, or empty. |
 | `platform` | The platform the build is for. |
 | `url` | Where to fetch it, on the Portal. |
 
 What the app does with it:
 
-- It installs a build only when the signature holds for the public key it was built with, the version is newer
-  than its own, and the download has that size and hash. An app built without a key installs nothing by itself
-  and sends the member to the download.
-- Whoever can change the Portal's files can therefore offer an old build again, and no more: the app refuses
-  anything that is not newer, and anything the key did not sign.
+- It installs a build only when it is for the platform the app runs on, the version is newer than its own, the
+  download has that size and hash, and the new program says it is that version. Nothing that is not newer is
+  installed, so no app goes back.
+- The Portal is trusted for the app's builds as it is for the tools (§9): builds carry no signature, and what the
+  Portal offers is what installed apps run.
+  An app installs a build by itself only from a Portal it reaches over HTTPS (or on its own computer); with an
+  `http://` address it sends the member to the download page instead.
+- Apps before 0.9.0 installed only a build signed with a key compiled into them; none was built with one, so they
+  send their user to the download page instead, once.
 
 The app says which version it is in `User-Agent: EFP-Desktop/<version>`. With `EFP_DESKTOP_MINIMUM_VERSION` set, an
 app that is older, or does not say, is answered **426** with `{"detail": "…"}` on `POST /api/desktop/token` and on
@@ -262,8 +264,8 @@ every call that carries a token. The two addresses above keep answering.
 
 For the deployment: `efp-desktop.exe` and `efp-desktop.release.json`, both from the app's build, pulled from the
 app's GitHub release (§9) or put in the tools directory (§6) by `scripts/prepare-desktop-tools.sh`, which takes
-them from `DESKTOP_APP_SOURCE`. A statement that does not describe the program beside it (the size, the hash, a
-signature of the right length) is not offered.
+them from `DESKTOP_APP_SOURCE`. A statement that does not describe the program beside it (a version, the size, the
+hash) is not offered. A `signature` a statement from before 0.9.0 carries is ignored.
 
 A Mac's two files are `efp-desktop-darwin-arm64.zip` and `efp-desktop-darwin-arm64.release.json`, in the folder
 `darwin-arm64` (§6). Its statement also says `"platform": "darwin-arm64"`; a statement that names no platform is
@@ -314,9 +316,8 @@ What the Portal does with a release:
   next refresh; for the app, a new download gets the earlier build, and no installed app goes back (§8). With no
   release before it, back is what the image holds, which may be nothing; the release stays, to return to.
 
-The Portal checks no signature here either. For the app the installed apps do (§8). The tools carry none: a
-desktop app runs the tools its Portal offers, so they are as trustworthy as the repository they are pulled from
-and the token that reads it.
+Neither the app nor the tools carry a signature: a desktop app runs the build and the tools its Portal offers, so
+they are as trustworthy as the repositories they are pulled from and the tokens that write and read them.
 
 ## 10. An assistant type's kit
 

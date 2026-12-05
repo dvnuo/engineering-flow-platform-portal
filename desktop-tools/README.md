@@ -86,11 +86,11 @@ scripts/prepare-desktop-tools.sh
 made it. The Portal then offers the app: anyone who can reach the Portal
 downloads it from `/desktop/download`, and an installed app finds a newer one
 there and updates to it. Next to the program the script expects
-`efp-desktop.release.json`, the statement that build signed (the version, the
-size, the hash, the signature); `DESKTOP_APP_RELEASE` names it when it is
-somewhere else. A statement that does not describe the program stops the run.
-The Portal holds no key and checks no signature: the app does, against the
-key it was built with ([Desktop Contract](../docs/DESKTOP_CONTRACT.md), section 8).
+`efp-desktop.release.json`, the statement that build wrote (the version, the
+size, the hash); `DESKTOP_APP_RELEASE` names it when it is somewhere else. A
+statement that does not describe the program stops the run. The app checks
+its download against that size and hash
+([Desktop Contract](../docs/DESKTOP_CONTRACT.md), section 8).
 
 ```bash
 DESKTOP_APP_SOURCE=/downloads/efp-desktop.exe scripts/prepare-desktop-tools.sh
