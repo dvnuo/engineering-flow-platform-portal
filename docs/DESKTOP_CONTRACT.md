@@ -253,6 +253,8 @@ What the app does with it:
   installed, so no app goes back.
 - The Portal is trusted for the app's builds as it is for the tools (§9): builds carry no signature, and what the
   Portal offers is what installed apps run.
+  An app installs a build by itself only from a Portal it reaches over HTTPS (or on its own computer); with an
+  `http://` address it sends the member to the download page instead.
 - Apps before 0.9.0 installed only a build signed with a key compiled into them; none was built with one, so they
   send their user to the download page instead, once.
 
