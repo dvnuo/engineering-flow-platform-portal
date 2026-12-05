@@ -396,7 +396,7 @@ MAC = platforms.MAC
 MAC_APP_FILE = "efp-darwin-arm64.zip"
 MAC_RELEASE_FILE = "efp-darwin-arm64.release.json"
 MAC_TOOLS_PACKAGE = "efp-desktop-tools-darwin-arm64.zip"
-MAC_APP = b"PK\x03\x04 EFP Desktop.app"
+MAC_APP = b"PK\x03\x04 efp.app"
 MAC_JIRA = b"\xcf\xfa\xed\xfe jira for a Mac"
 MAC_AWS = b"PK\x03\x04 the aws folder for a Mac"
 
