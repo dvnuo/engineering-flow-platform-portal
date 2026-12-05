@@ -276,8 +276,8 @@ def test_a_pulled_app_is_offered_instead_of_the_images_and_going_back_returns_to
     [
         (_app_files("0.5.1", sha256="0" * 64), "does not describe the program beside it"),
         (_app_files("0.5.1", program=b"\x7fELF not for Windows"), "does not describe the program beside it"),
-        ({app_release.APP_FILE: b"MZ alone"}, "has no file named efp-desktop.release.json"),
-        ({app_release.RELEASE_FILE: _statement(b"MZ x", "0.5.1")}, "has no file named efp-desktop.exe"),
+        ({app_release.APP_FILE: b"MZ alone"}, "has no file named efp.release.json"),
+        ({app_release.RELEASE_FILE: _statement(b"MZ x", "0.5.1")}, "has no file named efp.exe"),
     ],
 )
 def test_a_release_of_the_app_that_is_not_whole_changes_nothing(portal, files, said):
@@ -393,8 +393,8 @@ def test_a_release_without_the_tools_package_says_which_file_is_missing(portal):
 # --- a Mac -----------------------------------------------------------------------------------
 
 MAC = platforms.MAC
-MAC_APP_FILE = "efp-desktop-darwin-arm64.zip"
-MAC_RELEASE_FILE = "efp-desktop-darwin-arm64.release.json"
+MAC_APP_FILE = "efp-darwin-arm64.zip"
+MAC_RELEASE_FILE = "efp-darwin-arm64.release.json"
 MAC_TOOLS_PACKAGE = "efp-desktop-tools-darwin-arm64.zip"
 MAC_APP = b"PK\x03\x04 EFP Desktop.app"
 MAC_JIRA = b"\xcf\xfa\xed\xfe jira for a Mac"
@@ -418,7 +418,7 @@ def test_a_release_with_the_app_for_both_is_pulled_whole_and_each_computer_gets_
 
     windows = portal.client.get("/api/desktop/release").json()
     mac = portal.client.get(f"/api/desktop/release?platform={MAC}").json()
-    assert (windows["platform"], windows["version"], windows["url"]) == ("windows-amd64", "0.5.1", "/api/desktop/release/efp-desktop.exe")
+    assert (windows["platform"], windows["version"], windows["url"]) == ("windows-amd64", "0.5.1", "/api/desktop/release/efp.exe")
     assert (mac["platform"], mac["version"], mac["sha256"], mac["url"]) == (MAC, "0.5.1", _sha(MAC_APP), f"/api/desktop/release/{MAC_APP_FILE}")
     assert portal.client.get(windows["url"]).content == files[app_release.APP_FILE]
     assert portal.client.get(mac["url"]).content == MAC_APP
@@ -427,8 +427,8 @@ def test_a_release_with_the_app_for_both_is_pulled_whole_and_each_computer_gets_
     assert _files_of(store.current_dir(store.APP)) == [
         f"darwin-arm64/{MAC_RELEASE_FILE}",
         f"darwin-arm64/{MAC_APP_FILE}",
-        "efp-desktop.exe",
-        "efp-desktop.release.json",
+        "efp.exe",
+        "efp.release.json",
     ]
     card = _card(_page(portal), "app")
     assert "Windows: EFP Desktop 0.5.1" in card and "Mac: EFP Desktop 0.5.1" in card

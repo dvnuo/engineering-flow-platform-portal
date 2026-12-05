@@ -1,7 +1,7 @@
 """The desktop app's own releases: the build its members update to.
 
 The deployment puts the app next to the tools (``EFP_DESKTOP_TOOLS_DIR``):
-``efp-desktop.exe``, and ``efp-desktop.release.json``, the statement its build
+``efp.exe``, and ``efp.release.json``, the statement its build
 pipeline wrote about it: the version and the program's size and SHA-256. The
 Portal hands both on. The app installs a build that is newer than itself and
 checks the download against that size and hash, so the Portal is trusted for
@@ -9,7 +9,7 @@ the app's builds as it is for the tools: what it offers is what installed apps
 run.
 
 Those two are the Windows app. A Mac's is a zip of the app,
-``efp-desktop-darwin-arm64.zip``, with ``efp-desktop-darwin-arm64.release.json``,
+``efp-darwin-arm64.zip``, with ``efp-darwin-arm64.release.json``,
 in the folder ``darwin-arm64`` (app/services/desktop/platforms.py). Its
 statement also names the platform.
 
