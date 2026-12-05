@@ -13,6 +13,12 @@ The Portal's desktop side exists only where the deployment has tools for the app
 
 The app only reads. Nothing here changes a member's settings.
 
+The app runs on Windows (`windows-amd64`) and on a Mac with Apple silicon (`darwin-arm64`); the names are the ones
+Go gives a platform. An app that is not the Windows one says which it is with `?platform=<name>` on the three
+addresses that depend on it: the profile (§3), a tool's download (§4) and the app's own release (§8). An app that
+does not say is a Windows app, so the Windows addresses are what they were before there was a second platform. A
+platform the Portal does not know is answered **404**.
+
 ## 1. Signing in
 
 Members sign in to the Portal in a browser, usually through the company's identity provider, so the app never asks
@@ -71,7 +77,8 @@ had read. A member has at most 20 sign-ins; the oldest make room.
 ## 3. The profile
 
 `GET /api/desktop/profile` → `200`, never cached. `Accept-Language` picks the language of the titles (`en`,
-`zh-Hans`, `zh-Hant-HK`); without one it is the member's language on the Portal.
+`zh-Hans`, `zh-Hant-HK`); without one it is the member's language on the Portal. `?platform=darwin-arm64` asks for
+a Mac's tools; the connectors are the same for every platform.
 
 ```json
 {
@@ -129,12 +136,13 @@ proxy settings.
 | `config` | The tool reads the connector's `config` and `secrets`. `aws` and `kubectl` do not: they use what `aws-auth` prepared. |
 | `size`, `sha256` | Of the download. The app refuses a file that does not match, and fetches again when the hash changes. |
 | `archive` | `""` for a program that is one file, `"zip"` for a folder. |
-| `entry` | The program inside an archive; empty means `<name>.exe`. |
-| `url` | Where to fetch it. Always on the Portal; the app sends its token nowhere else. |
+| `entry` | The program inside an archive; empty means `<name>.exe` on Windows and `<name>` on a Mac. |
+| `url` | Where to fetch it, with the platform the profile was asked for. Always on the Portal; the app sends its token nowhere else. |
 
 ## 4. Downloads
 
-`GET /api/desktop/tools/{name}` → the file's bytes. Only the names the profile lists exist; any other is `404`.
+`GET /api/desktop/tools/{name}` → the file's bytes, for Windows; `?platform=darwin-arm64` for a Mac. Only the names
+the profile lists exist; any other is `404`.
 
 ## 5. What the Portal promises, and what it does not
 
@@ -146,17 +154,34 @@ proxy settings.
 
 ## 6. For the deployment
 
-`EFP_DESKTOP_TOOLS_DIR` names a directory of Windows builds, one file per tool: `<tool>.exe`, or `<tool>.zip` for a
-tool that is a folder (the app unpacks it and runs `<tool>.exe` inside, wherever it is in the archive). The Portal
-offers the files it finds there under the names in `app/services/desktop/catalogue.py` and ignores any other. A file
+`EFP_DESKTOP_TOOLS_DIR` names a directory of builds, one file per tool: `<tool>.exe`, or `<tool>.zip` for a tool
+that is a folder (the app unpacks it and runs `<tool>.exe` inside, wherever it is in the archive). The Portal offers
+the files it finds there under the names in `app/services/desktop/catalogue.py` and ignores any other. A file
 replaced in place is offered with its new hash at the next request; nothing needs a restart. A directory that is
-empty, missing, or holds none of those names is a Portal without a desktop side.
+empty, missing, or holds none of those names for any platform is a Portal without a desktop side.
+
+Those are the Windows files, in the directory itself. A Mac's are in the folder `darwin-arm64` beside them: a tool
+that is one file is `<tool>`, with no ending, and a tool that is a folder is `<tool>.zip` again (the app runs
+`<tool>` inside). The app's own files (§8) follow the same rule, and so does every release the Portal pulls (§9):
+
+```text
+jira.exe  aws.zip  kubectl.exe  efp-desktop.exe  efp-desktop.release.json
+darwin-arm64/jira
+darwin-arm64/aws.zip
+darwin-arm64/kubectl
+darwin-arm64/efp-desktop-darwin-arm64.zip
+darwin-arm64/efp-desktop-darwin-arm64.release.json
+```
+
+The Portal offers a Windows app only what is in the directory itself and a Mac only what is in its folder. A tool
+one of them lacks is simply not offered there.
 
 The image has the directory at `/opt/efp-desktop-tools`, and `scripts/prepare-desktop-tools.sh` fills it before the
 image is built: it builds the connectors' own tools for Windows from the tools repository and takes the others
 (`kubectl`, the AWS CLI, the sign-in helpers) from files the build gives it. [desktop-tools/README.md](../desktop-tools/README.md)
 has the details. An image built without the script has no desktop side until an administrator pulls a release
-(§9). The same script fills any other directory (`--out`), for a deployment that keeps the tools on a volume.
+(§9). The same script fills any other directory (`--out`), for a deployment that keeps the tools on a volume. The
+script makes the Windows files only; a Mac's come from a pulled release, or are put in `darwin-arm64` by hand.
 
 ## 7. Adding a connector
 
@@ -174,7 +199,8 @@ The Portal is also where the app comes from: a member downloads it there the fir
 a newer build there and updates to it. Neither address needs a sign-in, so that an app which can no longer sign in
 still finds the build that can.
 
-`GET /api/desktop/release` → `200`, never cached; `404` when the deployment offers no build:
+`GET /api/desktop/release` → `200`, never cached; `404` when the deployment offers no build for the platform.
+That is the Windows build; `?platform=darwin-arm64` asks for a Mac's:
 
 ```json
 {
@@ -183,18 +209,23 @@ still finds the build that can.
   "sha256": "…",
   "signature": "…",
   "minimum": "",
+  "platform": "windows-amd64",
   "url": "/api/desktop/release/efp-desktop.exe"
 }
 ```
 
-`GET /api/desktop/release/efp-desktop.exe` → the program. The EFP Desktop computers page links to it.
+`GET /api/desktop/release/efp-desktop.exe` → the Windows program. `GET /api/desktop/release/efp-desktop-darwin-arm64.zip`
+→ a Mac's: a zip that holds `EFP Desktop.app`. The EFP Desktop computers page links to each one the deployment
+offers.
 
 | Field | Meaning |
 |---|---|
 | `version` | Two to four numbers with dots. `0.5` and `0.5.0` are the same version. |
-| `size`, `sha256` | Of the program; the hash as lower-case hex. |
-| `signature` | Base64 of an Ed25519 signature over the bytes of `EFP Desktop release\n<version>\n<sha256>\n`, made by the app's own build with a key the Portal never sees. |
+| `size`, `sha256` | Of the file at `url`; the hash as lower-case hex. |
+| `signature` | Base64 of an Ed25519 signature, made by the app's own build with a key the Portal never sees. For Windows it is over the bytes of `EFP Desktop release\n<version>\n<sha256>\n`; for any other platform over `EFP Desktop release\n<platform>\n<version>\n<sha256>\n`. |
 | `minimum` | The oldest version this Portal still answers, or empty. |
+| `platform` | The platform the build is for. |
+| `url` | Where to fetch it, on the Portal. |
 
 What the app does with it:
 
@@ -213,6 +244,10 @@ app's GitHub release (§9) or put in the tools directory (§6) by `scripts/prepa
 them from `DESKTOP_APP_SOURCE`. A statement that does not describe the program beside it (the size, the hash, a
 signature of the right length) is not offered.
 
+A Mac's two files are `efp-desktop-darwin-arm64.zip` and `efp-desktop-darwin-arm64.release.json`, in the folder
+`darwin-arm64` (§6). Its statement also says `"platform": "darwin-arm64"`; a statement that names no platform is
+the Windows app's, and one that names another platform than the place it is in is not offered.
+
 ## 9. Releases pulled from GitHub
 
 The app and the tools are built by their own repositories' pipelines, and each pipeline publishes a GitHub
@@ -221,17 +256,24 @@ members get now and what the latest release is, and pulls it. The Portal downloa
 and offers it from then on, so a new build of the app or of a tool needs no new Portal image, and no member needs
 access to GitHub.
 
-| Kind | Repository | What its latest release must hold |
-|---|---|---|
-| The app | `EFP_DESKTOP_APP_REPO` | `efp-desktop.exe` and `efp-desktop.release.json` (§8) |
-| The tools | `EFP_DESKTOP_TOOLS_REPO` | `efp-desktop-tools-windows-amd64.zip` |
+| Kind | Repository | What its latest release holds for Windows | And for a Mac |
+|---|---|---|---|
+| The app | `EFP_DESKTOP_APP_REPO` | `efp-desktop.exe` and `efp-desktop.release.json` (§8) | `efp-desktop-darwin-arm64.zip` and `efp-desktop-darwin-arm64.release.json` |
+| The tools | `EFP_DESKTOP_TOOLS_REPO` | `efp-desktop-tools-windows-amd64.zip` | `efp-desktop-tools-darwin-arm64.zip` |
 
-The tools package is a zip with the files as §6 names them (`<tool>.exe`, `<tool>.zip`), none in a folder, and
-`manifest.json`:
+A release need not hold both platforms. One pull takes every platform the release has, and puts each in its place
+(§6); a release with neither is refused. One of the app's two files for a platform without the other is a release
+that is not whole.
+
+A tools package is a zip with one platform's files as §6 names them (`<tool>.exe` or `<tool>`, and `<tool>.zip`),
+none in a folder, and `manifest.json`:
 
 ```json
-{"version": "v1.4.0", "files": [{"name": "jira.exe", "size": 16248832, "sha256": "…"}]}
+{"version": "v1.4.0", "platform": "windows-amd64", "files": [{"name": "jira.exe", "size": 16248832, "sha256": "…"}]}
 ```
+
+A manifest that names no platform is a Windows one. A package whose manifest names another platform than its
+file name does is refused.
 
 What the Portal does with a release:
 
@@ -239,11 +281,13 @@ What the Portal does with a release:
   `EFP_DESKTOP_GITHUB_TOKEN` (empty: `GIT_REPO_AUTH_PAT`), and reaches GitHub the way its other GitHub calls do
   (the platform's Proxy connector, else `GITHUB_PROXY_URL`). The files of a release come from another host, by a
   link GitHub signs; the pod must reach that host too. The token is sent to the API only.
-- It takes a release whole or not at all. The app: the statement must describe the program. The tools: each tool
-  the Portal knows (`app/services/desktop/catalogue.py`) must have the size and the SHA-256 the manifest lists;
-  what the Portal does not know is left in the package. A release that fails a check changes nothing.
-- A pulled file is offered instead of the one of the same name in the image's directory (§6). A tool the release
-  does not hold is still offered from the image.
+- It takes a release whole or not at all, every platform of it. The app: the statement must describe the file,
+  which must be a Windows program, or a zip for a Mac. The tools: each tool the Portal knows
+  (`app/services/desktop/catalogue.py`) must have the size and the SHA-256 the manifest lists, and a tool that is
+  one file must be a program for its platform; what the Portal does not know is left in the package. A release
+  that fails a check for one platform changes nothing for any.
+- A pulled file is offered instead of the one of the same name and platform in the image's directory (§6). What
+  the release does not hold, a tool or a whole platform, is still offered from the image.
 - It keeps the release in use and the one before it in `EFP_DESKTOP_RELEASES_DIR`, which belongs on a volume. The
   page's second button goes back to the one before: for a tool, every app downloads the earlier file again at its
   next refresh; for the app, a new download gets the earlier build, and no installed app goes back (§8). With no

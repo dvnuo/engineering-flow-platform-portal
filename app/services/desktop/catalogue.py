@@ -1,11 +1,14 @@
 """The tools the desktop app can download, and which connector each belongs to.
 
-The programs are Windows builds that the deployment puts in one directory
-(``EFP_DESKTOP_TOOLS_DIR``): ``<tool>.exe`` for a program that is one file,
-``<tool>.zip`` for one that is a folder (the app unpacks it and runs
-``<tool>.exe`` inside). The Portal offers the ones it finds there and says
-how big each is and what its SHA-256 is, so the app can tell a finished
-download from a broken one and a new build from the one it has.
+The programs are builds for the computers the app runs on
+(app/services/desktop/platforms.py) that the deployment puts in one
+directory (``EFP_DESKTOP_TOOLS_DIR``). The Windows ones are in the directory
+itself: ``<tool>.exe`` for a program that is one file, ``<tool>.zip`` for one
+that is a folder (the app unpacks it and runs ``<tool>.exe`` inside). A
+Mac's are in the folder ``darwin-arm64`` beside them: ``<tool>``, or
+``<tool>.zip``. The Portal offers an app the ones it finds for its platform
+and says how big each is and what its SHA-256 is, so the app can tell a
+finished download from a broken one and a new build from the one it has.
 
 An administrator can also pull the tools from their GitHub release
 (app/services/desktop/pull.py). A pulled tool is offered instead of the one
@@ -28,7 +31,7 @@ import threading
 from typing import Optional
 
 from app.config import get_settings
-from app.services.desktop import store
+from app.services.desktop import platforms, store
 
 ARCHIVE_ZIP = "zip"
 
@@ -94,12 +97,15 @@ def tool_dirs() -> list[Path]:
 
 
 def holds_tools(base: Path) -> bool:
-    """Whether a directory holds one of the tools the Portal offers."""
-    try:
-        present = {entry.name for entry in os.scandir(base)}
-    except OSError:
-        return False
-    return any(f"{spec.name}{suffix}" in present for spec in TOOL_SPECS for suffix in (".exe", ".zip"))
+    """Whether a directory holds one of the tools the Portal offers, for any platform."""
+    for platform in platforms.PLATFORMS:
+        try:
+            present = {entry.name for entry in os.scandir(platforms.folder(base, platform))}
+        except OSError:
+            continue
+        if any(name in present for spec in TOOL_SPECS for name, _archive in platforms.tool_names(spec.name, platform)):
+            return True
+    return False
 
 
 def desktop_enabled() -> bool:
@@ -111,17 +117,17 @@ def tool_spec(name: str) -> Optional[ToolSpec]:
     return _SPECS.get(name)
 
 
-def tool_file(name: str) -> Optional[tuple[Path, str]]:
-    """``(file, archive)`` of a tool the Portal has; None for any other name.
+def tool_file(name: str, platform: str = platforms.DEFAULT) -> Optional[tuple[Path, str]]:
+    """``(file, archive)`` of a tool the Portal has for a platform; None for any other name.
 
-    Only the names in ``TOOL_SPECS`` are looked for, so no request can name
-    a path.
+    Only the names in ``TOOL_SPECS`` and the platforms the Portal knows are
+    looked for, so no request can name a path.
     """
-    if name not in _SPECS:
+    if name not in _SPECS or platform not in platforms.PLATFORMS:
         return None
     for base in tool_dirs():
-        for suffix, archive in ((".exe", ""), (".zip", ARCHIVE_ZIP)):
-            candidate = base / f"{name}{suffix}"
+        for file_name, archive in platforms.tool_names(name, platform):
+            candidate = platforms.folder(base, platform) / file_name
             if candidate.is_file():
                 return candidate, archive
     return None
@@ -146,11 +152,11 @@ def file_digest(path: Path) -> tuple[int, str]:
     return stat.st_size, value
 
 
-def offered_tools() -> list[dict]:
-    """Every tool the Portal has a file for, as the desktop app reads it."""
+def offered_tools(platform: str = platforms.DEFAULT) -> list[dict]:
+    """Every tool the Portal has a file for on a platform, as the desktop app reads it."""
     tools: list[dict] = []
     for spec in TOOL_SPECS:
-        found = tool_file(spec.name)
+        found = tool_file(spec.name, platform)
         if found is None:
             continue
         path, archive = found
@@ -168,7 +174,7 @@ def offered_tools() -> list[dict]:
                 "sha256": digest,
                 "archive": archive,
                 "entry": "",
-                "url": f"/api/desktop/tools/{spec.name}",
+                "url": f"/api/desktop/tools/{spec.name}{platforms.query(platform)}",
             }
         )
     return tools

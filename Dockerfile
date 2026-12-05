@@ -42,8 +42,9 @@ ENV EFP_APPIUM_INSPECTOR_DIR=/opt/appium-inspector
 
 # The Windows programs the desktop app downloads from this Portal
 # (docs/DESKTOP_CONTRACT.md, section 6). scripts/prepare-desktop-tools.sh puts
-# them in desktop-tools/ before the build. Built without it, the image holds
-# no tool and the Portal's desktop side stays off.
+# them in desktop-tools/ before the build; a Mac's are in its darwin-arm64/
+# folder. Built without them, the image holds no tool and the Portal's desktop
+# side stays off until a release is pulled.
 COPY desktop-tools/ /opt/efp-desktop-tools/
 ENV EFP_DESKTOP_TOOLS_DIR=/opt/efp-desktop-tools
 

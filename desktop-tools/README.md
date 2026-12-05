@@ -22,6 +22,26 @@ offered instead of the one of the same name here, and what a release does not
 hold is still offered from here, so the two can be used together: the image
 holds a set that works, and releases move single tools forward.
 
+## A Mac's files
+
+What is in this directory itself is for Windows. A Mac's files are in the
+folder `darwin-arm64` inside it: a tool that is one file is `<tool>`, with no
+ending, and a tool that is a folder is `<tool>.zip`; the app is
+`efp-desktop-darwin-arm64.zip` with `efp-desktop-darwin-arm64.release.json`
+([Desktop Contract](../docs/DESKTOP_CONTRACT.md), section 6):
+
+```text
+desktop-tools/
+  jira.exe  aws.zip  efp-desktop.exe  efp-desktop.release.json
+  darwin-arm64/
+    jira  aws.zip  efp-desktop-darwin-arm64.zip  efp-desktop-darwin-arm64.release.json
+```
+
+The script below makes the Windows files only. A Mac's come from the releases
+an administrator pulls, which keep the same layout; or copy them into
+`darwin-arm64` before the image is built, and the Dockerfile takes the folder
+with the rest.
+
 ## What the script puts here
 
 **The connectors' own tools** (`jira`, `confluence`, `jenkins`, `nexus`,

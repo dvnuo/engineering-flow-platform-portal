@@ -7,17 +7,23 @@ and offers it to the members from then on (app/services/desktop/store.py), so
 a new build needs no new Portal image. The members never talk to GitHub: the
 Portal reads the repositories with its own token and hands the files on.
 
-What a release holds:
+What a release holds, for each platform the app runs on
+(app/services/desktop/platforms.py):
 
 * the app's repository (``EFP_DESKTOP_APP_REPO``): ``efp-desktop.exe`` and
-  ``efp-desktop.release.json``, the statement its build signed. The Portal
-  takes the two only when the statement describes the program; the signature
-  is the app's to judge (app/services/desktop/release.py).
-* the tools' repository (``EFP_DESKTOP_TOOLS_REPO``): one package,
-  ``efp-desktop-tools-windows-amd64.zip``, with the tools as the Portal offers
-  them (``<tool>.exe`` or ``<tool>.zip``) and ``manifest.json``, which lists
-  each with its size and SHA-256. The Portal takes the tools it knows
+  ``efp-desktop.release.json``, the statement its build signed, for Windows;
+  ``efp-desktop-darwin-arm64.zip`` and ``efp-desktop-darwin-arm64.release.json``
+  for a Mac. The Portal takes a pair only when the statement describes the
+  file; the signature is the app's to judge (app/services/desktop/release.py).
+* the tools' repository (``EFP_DESKTOP_TOOLS_REPO``): one package for each
+  platform, ``efp-desktop-tools-<platform>.zip``, with the tools as the Portal
+  offers them (``<tool>.exe`` or ``<tool>`` for a program, ``<tool>.zip`` for
+  a folder) and ``manifest.json``, which lists each with its size and
+  SHA-256. The Portal takes the tools it knows
   (app/services/desktop/catalogue.py), each only when it is as listed.
+
+A release need not hold every platform: a pull takes the ones that are there,
+and each is kept in its place in the release's directory.
 
 GitHub is asked through the REST API at ``APPS_GITHUB_API_URL`` with
 ``EFP_DESKTOP_GITHUB_TOKEN`` (empty: ``GIT_REPO_AUTH_PAT``), and reached the
@@ -51,12 +57,13 @@ from app.config import get_settings
 from app.i18n import N_
 from app.redaction import sanitize_exception_message
 from app.services.apps import settings as apps_settings
-from app.services.desktop import catalogue, release as app_release, store
+from app.services.desktop import catalogue, platforms, release as app_release, store
 from app.services.tls_trust import describe_verification_failure
 
 logger = logging.getLogger(__name__)
 
-TOOLS_PACKAGE = "efp-desktop-tools-windows-amd64.zip"
+# The Windows tools' package; the others are named the same way (platforms.tools_package).
+TOOLS_PACKAGE = platforms.tools_package(platforms.WINDOWS)
 MANIFEST = "manifest.json"
 MANIFEST_MAX_BYTES = 256 * 1024
 # The app refuses a larger program too (its internal/selfupdate).
@@ -313,31 +320,37 @@ def _wanted(found: Found, name: str) -> Asset:
     return asset
 
 
-def _is_windows_program(path: Path) -> bool:
-    try:
-        with path.open("rb") as handle:
-            return handle.read(2) == b"MZ"
-    except OSError:
-        return False
-
-
 def _pull_app(github: GitHub, found: Found, staged: Path, note: Callable[[int, int], None]) -> str:
-    """The app and its statement into ``staged``; returns the version."""
-    statement, program = _wanted(found, app_release.RELEASE_FILE), _wanted(found, app_release.APP_FILE)
-    github.fetch(found, statement, staged / app_release.RELEASE_FILE)
-    github.fetch(found, program, staged / app_release.APP_FILE, lambda received: note(received, program.size))
-    described = app_release.read(staged)
-    if described is None or not _is_windows_program(described.path):
-        raise PullFailed(
-            N_("The statement in release {tag} does not describe the program beside it, so no desktop app would take it. Nothing was changed."),
-            tag=found.tag,
-        )
-    return described.version
+    """The app and its statement, for every platform the release holds, into ``staged``; returns the version."""
+    pairs = []
+    for platform in platforms.PLATFORMS:
+        names = (platforms.statement_file(platform), platforms.app_file(platform))
+        if any(found.asset(name) is not None for name in names):
+            # One of a platform's two files without the other is a release that is not whole.
+            pairs.append((platform, _wanted(found, names[0]), _wanted(found, names[1])))
+    if not pairs:
+        _wanted(found, app_release.APP_FILE)  # says what a release must hold
+    total = sum(program.size for _platform, _statement, program in pairs)
+    before, version = 0, ""
+    for platform, statement, program in pairs:
+        home = platforms.folder(staged, platform)
+        home.mkdir(parents=True, exist_ok=True)
+        github.fetch(found, statement, home / statement.name)
+        github.fetch(found, program, home / program.name, lambda received, before=before: note(before + received, total))
+        before += program.size
+        described = app_release.read(staged, platform)
+        if described is None or not platforms.is_app(described.path, platform):
+            raise PullFailed(
+                N_("The statement in release {tag} does not describe the program beside it, so no desktop app would take it. Nothing was changed."),
+                tag=found.tag,
+            )
+        version = version or described.version
+    return version
 
 
-def _unpack(packed: Path, staged: Path, tag: str) -> int:
-    """The tools this Portal offers out of a package, each checked against the manifest; returns how many."""
-    offered = {f"{spec.name}{suffix}" for spec in catalogue.TOOL_SPECS for suffix in (".exe", ".zip")}
+def _unpack(packed: Path, staged: Path, tag: str, platform: str = platforms.DEFAULT) -> int:
+    """The tools this Portal offers out of a platform's package, each checked against the manifest; returns how many."""
+    offered = {name for spec in catalogue.TOOL_SPECS for name, _archive in platforms.tool_names(spec.name, platform)}
     unreadable = PullFailed(N_("The tools package of release {tag} cannot be read. Nothing was changed."), tag=tag)
     taken = 0
     try:
@@ -348,6 +361,13 @@ def _unpack(packed: Path, staged: Path, tag: str) -> int:
                 raise unreadable
             said = json.loads(archive.read(listing).decode("utf-8"))
             files = said.get("files") if isinstance(said, dict) else None
+            # A manifest from before there was a second platform names none, and is the Windows tools'.
+            if isinstance(said, dict) and (said.get("platform") or platforms.WINDOWS) != platform:
+                raise PullFailed(
+                    N_("{name} of release {tag} was packed for another platform than its name says. Nothing was changed."),
+                    name=packed.name,
+                    tag=tag,
+                )
             for item in files if isinstance(files, list) else []:
                 name = item.get("name") if isinstance(item, dict) else None
                 if not isinstance(name, str) or name not in offered:
@@ -361,7 +381,7 @@ def _unpack(packed: Path, staged: Path, tag: str) -> int:
                     and isinstance(stated, str)
                     and _SHA256.match(stated) is not None
                 )
-                if not listed or not _extract(archive, info, staged / name, size, stated):
+                if not listed or not _extract(archive, info, staged / name, size, stated, platform):
                     raise PullFailed(
                         N_("{name} in the tools package of release {tag} is not as its manifest lists it. Nothing was changed."),
                         name=name,
@@ -375,7 +395,7 @@ def _unpack(packed: Path, staged: Path, tag: str) -> int:
     return taken
 
 
-def _extract(archive: zipfile.ZipFile, info: zipfile.ZipInfo, target: Path, size: int, stated: str) -> bool:
+def _extract(archive: zipfile.ZipFile, info: zipfile.ZipInfo, target: Path, size: int, stated: str, platform: str) -> bool:
     digest = hashlib.sha256()
     written = 0
     with archive.open(info) as source, target.open("wb") as handle:
@@ -387,18 +407,28 @@ def _extract(archive: zipfile.ZipFile, info: zipfile.ZipInfo, target: Path, size
             handle.write(block)
     if written != size or digest.hexdigest() != stated:
         return False
-    return target.suffix != ".exe" or _is_windows_program(target)
+    # A tool that is one file must be a program for the platform; a folder comes as a zip.
+    return target.suffix == ".zip" or platforms.is_program(target, platform)
 
 
 def _pull_tools(github: GitHub, found: Found, staged: Path, note: Callable[[int, int], None]) -> str:
-    """The tools into ``staged``; returns how many, as text."""
-    package = _wanted(found, TOOLS_PACKAGE)
-    packed = staged / TOOLS_PACKAGE
-    github.fetch(found, package, packed, lambda received: note(received, package.size))
-    try:
-        return str(_unpack(packed, staged, found.tag))
-    finally:
-        packed.unlink(missing_ok=True)
+    """The tools, for every platform the release has a package for, into ``staged``; returns how many, as text."""
+    packages = [(platform, _wanted(found, platforms.tools_package(platform))) for platform in platforms.PLATFORMS if found.asset(platforms.tools_package(platform)) is not None]
+    if not packages:
+        _wanted(found, TOOLS_PACKAGE)  # says what a release must hold
+    total = sum(package.size for _platform, package in packages)
+    before, taken = 0, 0
+    for platform, package in packages:
+        home = platforms.folder(staged, platform)
+        home.mkdir(parents=True, exist_ok=True)
+        packed = staged / package.name
+        github.fetch(found, package, packed, lambda received, before=before: note(before + received, total))
+        before += package.size
+        try:
+            taken += _unpack(packed, home, found.tag, platform)
+        finally:
+            packed.unlink(missing_ok=True)
+    return str(taken)
 
 
 # --- the latest release, for the page ------------------------------------------------
